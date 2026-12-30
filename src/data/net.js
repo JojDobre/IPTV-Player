@@ -30,8 +30,9 @@ const enc = encodeURIComponent;
 const abs = p => (base && p.startsWith('/') ? base + p : new URL(p, location.href).href);
 const extra = o => (o && o.ua ? `&ua=${enc(o.ua)}` : '') + (o && o.ref ? `&ref=${enc(o.ref)}` : '');
 export const fetchUrl = (url, o) => (relay ? abs(`/api/fetch?url=${enc(url)}${extra(o)}`) : url);
-export const streamUrl = (url, o) => (relay ? abs(`/api/stream?url=${enc(url)}${extra(o)}`) : url);
-export const remuxUrl = (url, o, video) => abs(`/api/remux?url=${enc(url)}${extra(o)}${video ? '&v=1' : ''}`);
+// live: a live MPEG-TS channel; the relay then reconnects to the provider without the player noticing.
+export const streamUrl = (url, o, live) => (relay ? abs(`/api/stream?url=${enc(url)}${extra(o)}${live ? '&live=1' : ''}`) : url);
+export const remuxUrl = (url, o, video, live) => abs(`/api/remux?url=${enc(url)}${extra(o)}${video ? '&v=1' : ''}${live ? '&live=1' : ''}`);
 export async function streamInfo(url, o) {
   if (!relay || !ffmpeg) return [];
   try { const r = await fetch(abs(`/api/info?url=${enc(url)}${extra(o)}`)); return r.ok ? (await r.json()).streams || [] : []; } catch { return []; }

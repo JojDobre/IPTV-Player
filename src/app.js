@@ -10,7 +10,7 @@ import '@fontsource/fraunces/600-italic.css';
 import { installTranslator, known, LANG, LOCALE, UI_LANGS } from './i18n.js';
 import { buildDemo } from './data/demo.js';
 import { detectRelay, Native, nativeInfo, imgUrl, useRelay, relayHasFfmpeg, streamInfo, canRecord, recList, recAdd, recStop, recDelete, recFileUrl, pairStart, pairPoll, shareStart, shareGet, sharePush, canScan, scanQr } from './data/net.js';
-import { xtreamUrls } from './data/m3u.js';
+import { xtreamUrls, xtreamLogin } from './data/m3u.js';
 import { nameKey } from './data/xmltv.js';
 import { catchupUrl, hasArchive as hasArchiveReal } from './data/catchup.js';
 import * as library from './data/library.js';
@@ -155,7 +155,7 @@ function loadSections(k) {
     const members = CH.filter(c => c.cat === g.id).map(c => c.id);
     const s = out.find(x => x.id === g.id);
     if (!s) out.push({ id: g.id, type: 'cat', name: g.name, color: g.color, icon: g.icon, show: true, chs: members });
-    else { const have = new Set(s.chs); members.forEach(id => { if (!have.has(id)) s.chs.push(id); }); }
+    else { const have = new Set([...s.chs, ...(s.rm || [])]); members.forEach(id => { if (!have.has(id)) s.chs.push(id); }); }
   }
   if (!out.find(s => s.id === 'recent')) out.unshift(defaultSections()[0]);
   return out;
@@ -180,7 +180,14 @@ const ordered = () => S.order.map(id => byId[id]);
 const favIds = () => (secById('fav') || { chs: [] }).chs;
 const isFav = id => favIds().includes(id);
 function renumber() { S.order.forEach((id, i) => { byId[id].n = i + 1; }); }
-function save() { const k = S.libKey; store.set('order:' + k, S.order); store.set('sections:' + k, S.sections); store.set('quick:' + k, S.quick); rebuildLock(); }
+/** Channels taken out of the playlist's own categories, so that the next refresh does not put them back. */
+function noteRemoved() {
+  for (const s of S.sections) if (s.type === 'cat' && !s.custom) {
+    const have = new Set(s.chs), rm = CH.filter(c => c.cat === s.id && !have.has(c.id)).map(c => c.id);
+    if (rm.length) s.rm = rm; else delete s.rm;
+  }
+}
+function save() { const k = S.libKey; noteRemoved(); store.set('order:' + k, S.order); store.set('sections:' + k, S.sections); store.set('quick:' + k, S.quick); rebuildLock(); }
 /** Rebuild everything that depends on the channel list, keeping the user's own arrangement. */
 function reconcile() {
   const k = S.libKey;
@@ -239,6 +246,9 @@ function pinDigit(d) {
 }
 /** Run fn when allowed: right away if nothing is locked or already unlocked, otherwise after the PIN. */
 function withPin(fn, opts) { if (!pinHash() || UNLOCKED) fn(); else askPin(() => { UNLOCKED = true; fn(); }, opts); }
+/** Taking a channel out of a locked category (or deleting it) would unlock it without the PIN. */
+const guarded = sid => !!pinHash() && !UNLOCKED && LOCK.cats.includes(sid);
+const PIN_CHANGE = { sub: 'Na zmenu zámku treba PIN.' };
 function toggleChannelLock(id) {
   const apply = () => {
     const on = !LOCK.chans.includes(id);
@@ -573,7 +583,7 @@ function capHTML(ch, now = Date.now()) {
 const cardBtn = ch => `<button class="card f" data-act="play" data-ch="${ch.id}" data-group="main" aria-label="${ch.n} ${esc(ch.name)}">${artHTML(ch)}${capHTML(ch)}</button>`;
 const cardStatic = ch => `<span class="card">${artHTML(ch)}${capHTML(ch)}</span>`;
 const moreCard = (s, n) => `<button class="card more f" data-act="cat" data-sec="${s.id}" data-group="main"><span class="art" style="--c1:${s.color};--c2:${s.color}"><span class="more-in"><b>+${n}</b><small>Zobraziť všetky</small></span></span><span class="cap"><b>${esc(s.name)}</b><small>Celá sekcia · ${countTxt(secList(s).length)}</small></span></button>`;
-function updateCaps() { const now = Date.now(); $$('.card[data-ch]').forEach(c => { const cap = $('.cap', c); if (cap) cap.outerHTML = capHTML(byId[c.dataset.ch], now); }); }
+function updateCaps() { const now = Date.now(); $$('.card[data-ch]').forEach(c => { const cap = $('.cap', c); if (cap && byId[c.dataset.ch]) cap.outerHTML = capHTML(byId[c.dataset.ch], now); }); }
 /* Favourites live in the big banners; without any, the banners show what is on now. */
 function featured() {
   const f = secById('fav');
@@ -914,7 +924,13 @@ function ago(t) {
   return `${day} ${hm(t)}`;
 }
 const plCard = (title, sub) => `<span class="pl-card"><span class="pl-icon">${I('link')}</span><span class="lbl"><b>${esc(title)}</b><small>${sub}</small></span></span>`;
-const epgUrls = () => (LIB ? [...new Set(LIB.sources.flatMap(s => s.epg ? [s.epg] : (LIB.parts[s.id]?.header?.tvgUrls || [])))] : []);
+/** The guide's address: typed in, named in the playlist, or the usual one of an Xtream Codes server. */
+const epgOf = s => {
+  if (s.epg) return [s.epg];
+  const own = LIB.parts[s.id]?.header?.tvgUrls || [], x = own.length ? null : xtreamLogin(s.m3u);
+  return x ? [xtreamUrls(x.base, x.user, x.pass).epg] : own;
+};
+const epgUrls = () => (LIB ? [...new Set(LIB.sources.flatMap(epgOf))] : []);
 function playlistRows() {
   const status = `<div class="lib-status ${S.libErr ? 'err' : ''} ${S.libBusy ? 'busy' : ''}" id="libStatus" ${S.libStatus ? '' : 'hidden'}><span class="spin"></span><span id="libStatusTxt">${esc(S.libStatus)}</span></div>`;
   const relayNote = useRelay() ? '' : setRow('Beží bez lokálneho servera', 'V prehliadači na PC väčšina IPTV serverov bez neho nefunguje. Spusti appku príkazom npm start (pozri README).', '');
@@ -939,22 +955,35 @@ function setLibStatus(text, busy = false, err = false) {
   el.hidden = !text; el.classList.toggle('busy', busy); el.classList.toggle('err', err);
   $('#libStatusTxt').textContent = text;
 }
+let stale = false;   // the screen behind the player or an open window still shows the old channels
 function rerender() {
-  if (P.open) { renderOSD(); return; }
-  if (!modal.hidden) return;
+  if (P.open && !P.mini) { stale = true; renderOSD(); return; }
+  if (!modal.hidden) { stale = true; return; }
+  stale = false;
   go(S.screen);
 }
-let importing = false, editSrc = null;
+/** Called when the player or a window goes away: draw what changed meanwhile. */
+function freshen() { if (stale) { stale = false; go(S.screen, false); } }
+let importing = false, importQ = Promise.resolve(), editSrc = null, plDraft = null;
 /** Add or refresh one playlist (src.id set = an existing one). opts.noEpg: the caller refreshes the guide itself. */
 async function importPlaylist(src, opts = {}) {
-  if (importing) return false;
+  // One after another: a playlist added while the others are being refreshed waits for its turn.
+  const run = importQ.then(() => importNow(src, opts));
+  importQ = run.catch(() => {});
+  const ok = await run;
+  if (ok && !opts.noEpg) await refreshEpg();
+  return ok;
+}
+async function importNow(src, opts) {
   importing = true;
+  const had = !!(src.id && LIB && LIB.sources.some(s => s.id === src.id));
   src = { ...src, id: src.id || newSrcId() };
   const label = LIB && LIB.sources.length > 1 || (LIB && !LIB.sources.some(s => s.id === src.id)) ? ` „${src.name}“` : '';
   setLibStatus(`Sťahujem playlist${label}…`, true);
   let ok = false;
   try {
     const res = await library.loadPlaylist(src, pr => setLibStatus(`Sťahujem playlist${label}… ${mb(pr.bytes)}${pr.total ? ' z ' + mb(pr.total) : ''}`, true));
+    if (had && !(LIB && LIB.sources.some(s => s.id === src.id))) { importing = false; setLibStatus(''); return false; }   // removed meanwhile
     if (!res.channels.length) throw new Error(res.vodCount ? 'Playlist obsahuje len filmy a seriály (VOD), žiadne živé kanály.' : 'V playliste nie sú žiadne kanály.');
     const L = LIB ? { ...LIB } : { v: 2, sources: [], parts: {}, epgUpdated: 0, epgMatched: 0 };
     const old = L.sources.find(s => s.id === src.id);
@@ -970,18 +999,18 @@ async function importPlaylist(src, opts = {}) {
     rerender();
     if (!opts.silent) toast(old ? `Playlist obnovený: ${countTxt(res.channels.length)}` : `Playlist pridaný: ${countTxt(res.channels.length)}`);
     ok = true;
+    plDraft = null;
   } catch (e) {
     setLibStatus(`Playlist${label} sa nepodarilo načítať: ` + e.message, false, true);
     if (!opts.silent) toast(e.message);
   }
   importing = false;
-  if (ok && !opts.noEpg) await refreshEpg();
   return ok;
 }
 /** Every playlist, then one guide for all. */
 async function refreshAll(opts = {}) {
   if (!LIB) return;
-  for (const s of [...LIB.sources]) await importPlaylist(s, { ...opts, noEpg: true, silent: true });
+  for (const s of [...LIB.sources]) if (LIB && LIB.sources.some(x => x.id === s.id)) await importPlaylist(s, { ...opts, noEpg: true, silent: true });
   await refreshEpg();
   if (!opts.silent) toast('Playlisty a program obnovené');
 }
@@ -997,7 +1026,23 @@ async function removeSource(id) {
   go('settings');
   toast('Playlist odstránený');
 }
-async function refreshEpg() {
+let epgRun = null, epgAgain = false;
+/** One download at a time; asked again meanwhile (a playlist was added), it runs once more at the end. */
+function refreshEpg() {
+  if (epgRun) { epgAgain = true; return epgRun; }
+  return (epgRun = (async () => { do { epgAgain = false; await loadGuide(); } while (epgAgain); })().finally(() => { epgRun = null; }));
+}
+/** Playlists twice a day, the guide every 8 hours, also on a TV where the app is never closed; not while watching. */
+let autoAt = 0;
+function autoRefresh() {
+  if (!LIB || importing || epgRun || document.hidden || Date.now() - autoAt < 3600e3) return;
+  const pl = Date.now() - (LIB.updated || 0), eg = Date.now() - (LIB.epgUpdated || 0);
+  if (P.open && !P.mini) { if (eg < 20 * 3600e3 || !epgUrls().length) return; autoAt = Date.now(); refreshEpg(); return; }
+  if (!modal.hidden) return;
+  if (pl > 12 * 3600e3) { autoAt = Date.now(); refreshAll({ silent: true }); }
+  else if (eg > 8 * 3600e3 && epgUrls().length) { autoAt = Date.now(); refreshEpg(); }
+}
+async function loadGuide() {
   const urls = epgUrls();
   if (!LIB) return;
   if (!urls.length) { setLibStatus('Playlist neobsahuje adresu programu (EPG). Doplníš ju cez Upraviť.'); return; }
@@ -1006,6 +1051,7 @@ async function refreshEpg() {
     const days = Math.max(1, ...CH.map(c => (c.catchup ? c.catchup.days : 0)));
     const r = await library.loadEpg(urls, CH, { ua: LIB.sources[0].ua, pastDays: Math.min(8, days + 1) },
       pr => setLibStatus(`Spracúvam program (EPG)… ${mb(pr.bytes)}${pr.total ? ' z ' + mb(pr.total) : ''} · ${(pr.programmes || 0).toLocaleString(LOCALE)} relácií`, true));
+    if (!LIB) return;   // the last playlist was removed meanwhile
     EPG_RAW = r.epg; epgCache.clear();
     LIB.epgUpdated = Date.now(); LIB.epgMatched = r.matched;
     await saveLib(LIB);
@@ -1335,7 +1381,8 @@ function openOrTune(id, offset = 0) {
   if (P.mini) exitMini();
   tune(id, offset);
 }
-const nativePlaying = on => { if (Native) Native.playing({ on }).catch(() => {}); syncAutoPip(); };
+// keep: the small window hides nothing, but the screen must not go to sleep while it plays.
+const nativePlaying = (on, keep = false) => { if (Native) Native.playing({ on, keep }).catch(() => {}); syncAutoPip(); };
 function openPlayer(id, offset = 0) {
   if (isLocked(id)) return askPin(() => { UNLOCKED = true; openPlayer(id, offset); });
   P.appFocus = nav.cur; clearFocus();
@@ -1369,6 +1416,7 @@ function closePlayer() {
   document.body.classList.remove('playing');
   if (document.fullscreenElement && !IS_TV) document.exitFullscreen().catch(() => {});
   const back = P.appFocus;
+  freshen();
   if (S.screen === 'home') renderHome(back);
   if (!nav.cur) { const t = twin(back); setFocus(t && visible(t) ? t : pickDefault()); }
 }
@@ -1386,9 +1434,10 @@ function enterMini() {
   if (document.fullscreenElement && !IS_TV) document.exitFullscreen().catch(() => {});
   P.mini = true;
   document.body.classList.remove('playing');
-  nativePlaying(false);
+  nativePlaying(false, true);
   setMiniUI(true); renderMini();
   const back = P.appFocus;
+  freshen();
   if (S.screen === 'home') renderHome(back);
   const t = twin(back); setFocus(t && visible(t) ? t : pickDefault());
   toast(IS_TV ? 'Malé okienko · späť na celú obrazovku červeným tlačidlom' : 'Malé okienko · späť kliknutím alebo klávesom P');
@@ -1439,6 +1488,7 @@ function tune(id, offset = 0) {
     engine.close();
     P.mode = 'live'; P.offset = Math.min(offset, maxOffset());
     vid.noise = performance.now() + 320; vid.frozen = false;
+    if (!vid.raf) { vid.last = 0; vid.raf = requestAnimationFrame(frame); }
   }
   renderOSD(); renderSubs(true); renderMini(); paneLabels();
   if (!P.osd && !P.panel && !P.mini) showBanner();
@@ -1979,7 +2029,7 @@ async function openPair() {
     if (r.data.bundle) { applyBundle(r.data.bundle); return; }
     const d = r.data, s = v => String(v || '').trim();
     let m3u = s(d.m3u), epg = s(d.epg);
-    if (!m3u && d.server) { const x = xtreamUrls(/^https?:\/\//i.test(s(d.server)) ? s(d.server) : 'http://' + s(d.server), s(d.user), String(d.pass || '')); m3u = x.m3u; epg = epg || x.epg; }
+    if (!m3u && d.server) { const x = xtreamUrls(s(d.server), s(d.user), String(d.pass || '')); m3u = x.m3u; epg = epg || x.epg; }
     closeModal();
     if (!/^https?:\/\//i.test(m3u)) { toast('Z mobilu neprišla platná adresa playlistu'); return; }
     toast('Údaje z mobilu prijaté');
@@ -2020,7 +2070,7 @@ async function importBundle(b) {
   const from = new Map(b.order.map((id, i) => [id, Array.isArray(b.src) ? b.src[i] : -1]));
   const tr = id => { const ls = map[from.get(id)]; return (ls && here.get(base(id) + '|' + ls)) || (byId[id] ? id : null); };
   const order = [...new Set(b.order.map(tr).filter(Boolean))];
-  const sections = (Array.isArray(b.sections) ? b.sections : []).map(s => (Array.isArray(s.chs) ? { ...s, chs: [...new Set(s.chs.map(tr).filter(Boolean))] } : { ...s }));
+  const sections = (Array.isArray(b.sections) ? b.sections : []).map(s => (Array.isArray(s.chs) ? { ...s, chs: [...new Set(s.chs.map(tr).filter(Boolean))], ...(Array.isArray(s.rm) ? { rm: s.rm.map(tr).filter(Boolean) } : {}) } : { ...s }));
   const k = S.libKey;
   store.set('order:' + k, order); store.set('sections:' + k, sections);
   if (Array.isArray(b.quick)) store.set('quick:' + k, b.quick);
@@ -2397,6 +2447,7 @@ const noiseCv = document.createElement('canvas'); noiseCv.width = 128; noiseCv.h
 const ncx = noiseCv.getContext('2d'), noiseImg = ncx.createImageData(128, 72);
 const hexA = (h, a) => { const n = parseInt(String(h || '#888888').slice(1), 16) || 0x888888; return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
 function frame(ts) {
+  if (P.real) { vid.raf = 0; return; }   // a real picture needs no drawing
   vid.raf = requestAnimationFrame(frame);
   const dt = vid.last ? Math.min(0.05, (ts - vid.last) / 1000) : 0; vid.last = ts;
   const ch = byId[P.ch]; if (!ch || P.real) return;
@@ -2473,7 +2524,7 @@ function toggleFullscreen() {
 
 /* ---------- Number entry ---------- */
 function numKey(d) {
-  P.num = (P.num + d).slice(-3);
+  P.num = (P.num + d).slice(-Math.max(3, String(CH.length).length));
   const el = $('#numEntry'); el.textContent = P.num; el.hidden = false;
   clearTimeout(P.numT); P.numT = setTimeout(commitNum, 1400);
 }
@@ -2494,6 +2545,7 @@ function openModal(html) {
 function closeModal(noRestore) {
   modal.hidden = true; clearFocus(); PINE = null;
   const back = modalBack; modalBack = null;
+  if (!P.open || P.mini) freshen();
   if (!noRestore) {
     const t = twin(back);
     if (t && visible(t)) setFocus(t, { noScroll: true });
@@ -2512,20 +2564,23 @@ function openHelp() {
 function openPlaylist(isNew, srcId) {
   const src = !isNew && LIB ? LIB.sources.find(s => s.id === srcId) || LIB.sources[0] : { name: '', m3u: '', epg: '', ua: '' };
   editSrc = isNew ? null : src.id;
+  // A playlist from an Xtream Codes login opens as the login, with the guide's address only when it is not the usual one.
+  const x = xtreamLogin(src.m3u), d = plDraft && plDraft.id === editSrc ? plDraft
+    : { xt: !!x, name: src.name, m3u: src.m3u, epg: x && src.epg === xtreamUrls(x.base, x.user, x.pass).epg ? '' : src.epg, ua: src.ua, server: x ? x.base : '', user: x ? x.user : '', pass: x ? x.pass : '' };
   openModal(`<h2>${isNew ? 'Pridať playlist' : 'Upraviť playlist'}</h2>
     <p class="muted">Adresy sa uložia len v tomto zariadení. Playlist a program (EPG) sa potom obnovujú samy.</p>
-    <div class="seg" id="plType"><button class="f on" data-act="pltype" data-v="m3u">M3U odkaz</button><button class="f" data-act="pltype" data-v="xt">Xtream Codes</button></div>
-    <div class="field"><label for="plName">Názov</label><input id="plName" class="f" value="${esc(src.name)}" placeholder="Napríklad Môj IPTV" autocomplete="off"></div>
-    <div id="plM3u" style="display:grid;gap:18px">
-      <div class="field"><label for="plUrl">Adresa playlistu (M3U)</label><input id="plUrl" class="f" value="${esc(src.m3u)}" placeholder="http://poskytovatel.example/playlist.m3u" autocomplete="off" spellcheck="false"></div>
+    <div class="seg" id="plType"><button class="f ${d.xt ? '' : 'on'}" data-act="pltype" data-v="m3u">M3U odkaz</button><button class="f ${d.xt ? 'on' : ''}" data-act="pltype" data-v="xt">Xtream Codes</button></div>
+    <div class="field"><label for="plName">Názov</label><input id="plName" class="f" value="${esc(d.name || '')}" placeholder="Napríklad Môj IPTV" autocomplete="off"></div>
+    <div id="plM3u" style="display:grid;gap:18px" ${d.xt ? 'hidden' : ''}>
+      <div class="field"><label for="plUrl">Adresa playlistu (M3U)</label><input id="plUrl" class="f" value="${esc(d.m3u || '')}" placeholder="http://poskytovatel.example/playlist.m3u" autocomplete="off" spellcheck="false"></div>
     </div>
-    <div id="plXt" style="display:grid;gap:18px" hidden>
-      <div class="field"><label for="xtServer">Server</label><input id="xtServer" class="f" placeholder="http://server.example:8080" autocomplete="off" spellcheck="false"></div>
-      <div class="field"><label for="xtUser">Používateľ</label><input id="xtUser" class="f" autocomplete="off" spellcheck="false"></div>
-      <div class="field"><label for="xtPass">Heslo</label><input id="xtPass" class="f" type="password" autocomplete="off"></div>
+    <div id="plXt" style="display:grid;gap:18px" ${d.xt ? '' : 'hidden'}>
+      <div class="field"><label for="xtServer">Server</label><input id="xtServer" class="f" value="${esc(d.server)}" placeholder="http://server.example:8080" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="xtUser">Používateľ</label><input id="xtUser" class="f" value="${esc(d.user)}" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="xtPass">Heslo</label><input id="xtPass" class="f" type="password" value="${esc(d.pass)}" autocomplete="off"></div>
     </div>
-    <div class="field"><label for="plEpg">Program (EPG, XMLTV) – nepovinné</label><input id="plEpg" class="f" value="${esc(src.epg)}" placeholder="Prázdne = adresa uvedená v playliste" autocomplete="off" spellcheck="false"></div>
-    <div class="field"><label for="plUa">User-Agent – nepovinné</label><input id="plUa" class="f" value="${esc(src.ua)}" placeholder="Len ak to poskytovateľ vyžaduje" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="plEpg">Program (EPG, XMLTV) – nepovinné</label><input id="plEpg" class="f" value="${esc(d.epg || '')}" placeholder="Prázdne = adresa uvedená v playliste" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="plUa">User-Agent – nepovinné</label><input id="plUa" class="f" value="${esc(d.ua || '')}" placeholder="Len ak to poskytovateľ vyžaduje" autocomplete="off" spellcheck="false"></div>
     <div class="actions"><button class="btn f" data-act="close-modal">Zrušiť</button><button class="btn primary f" data-act="save-playlist">${isNew ? 'Načítať' : 'Uložiť a načítať'}</button></div>`);
 }
 
@@ -2551,22 +2606,28 @@ function activate(el, e) {
     case 'playlist': openPlaylist(!!el.dataset.new, el.dataset.src); break;
     case 'help': openHelp(); break;
     case 'reset':
+      if (pinHash() && !UNLOCKED && (LOCK.cats.length || LOCK.chans.length)) { withPin(() => {}, PIN_CHANGE); break; }
+      if (!el.classList.contains('armed')) { el.classList.add('armed'); toast('Stlač ešte raz a nastavenia, sekcie aj obľúbené sa vrátia do pôvodného stavu'); setTimeout(() => el.classList.remove('armed'), 3000); break; }
       S.set = Object.assign({}, DEFAULT_SET); S.sections = defaultSections(); S.quick = DEFAULTS.quick.slice(); S.recent = DEFAULTS.recent.slice(); S.rem = new Set();
-      S.order = CH.map(c => c.id); renumber();
+      store.set('order:' + S.libKey, null); S.order = loadOrder(S.libKey); renumber();
+      nativeOpts.buf = engineOpts.buf = S.set.buf; nativeOpts.afr = !!(Native && IS_TV); syncAutoPip(); epgCache.clear();
       save(); store.set('recent:' + S.libKey, S.recent); store.set('rem:' + S.libKey, []);
       applySettings(); renderSettings(); setFocus($('[data-act="reset"]'), { noScroll: true }); toast('Pôvodný stav obnovený');
       break;
     case 'close-modal': closeModal(); break;
     case 'save-playlist': {
       let m3u = $('#plUrl').value.trim(), epg = $('#plEpg').value.trim();
+      // Kept until the playlist loads: after a typo nobody has to write it all again with a remote.
+      const draft = { id: editSrc, xt: !$('#plXt').hidden, name: $('#plName').value.trim(), m3u, epg, ua: $('#plUa').value.trim(), server: $('#xtServer').value.trim(), user: $('#xtUser').value.trim(), pass: $('#xtPass').value };
       if (!$('#plXt').hidden) {
         const sv = $('#xtServer').value.trim(), u = $('#xtUser').value.trim(), pw = $('#xtPass').value;
         if (!sv || !u || !pw) { toast('Vyplň server, meno aj heslo.'); break; }
-        const x = xtreamUrls(/^https?:\/\//i.test(sv) ? sv : 'http://' + sv, u, pw);
+        const x = xtreamUrls(sv, u, pw);
         m3u = x.m3u; epg = epg || x.epg;
       }
       if (!/^https?:\/\//i.test(m3u)) { toast('Adresa playlistu musí začínať http:// alebo https://'); setFocus($('#plUrl')); break; }
       const src = { id: editSrc || undefined, name: $('#plName').value.trim() || (LIB ? `Playlist ${LIB.sources.length + (editSrc ? 0 : 1)}` : 'Môj IPTV'), m3u, epg, ua: $('#plUa').value.trim() };
+      plDraft = draft;
       closeModal();
       if (S.screen !== 'settings') go('settings');
       importPlaylist(src);
@@ -2612,6 +2673,7 @@ function activate(el, e) {
     }
     case 's-edit': openCatModal(el.dataset.id); break;
     case 's-del': {
+      if (guarded(el.dataset.id)) { withPin(() => {}, PIN_CHANGE); break; }
       if (!el.classList.contains('armed')) { el.classList.add('armed'); toast('Stlač ešte raz a kategória sa zmaže'); setTimeout(() => el.classList.remove('armed'), 3000); break; }
       const sid = el.dataset.id, name = secById(sid).name;
       S.sections = S.sections.filter(s => s.id !== sid); S.quick = S.quick.filter(q => q !== sid);
@@ -2635,6 +2697,7 @@ function activate(el, e) {
       break;
     }
     case 'o-rm': {
+      if (guarded(el.dataset.list)) { withPin(() => {}, PIN_CHANGE); break; }
       const arr = listRef(el.dataset.list), i = arr.indexOf(el.dataset.id);
       if (i < 0) break;
       arr.splice(i, 1); save(); renderOrganizer();
@@ -2645,6 +2708,7 @@ function activate(el, e) {
     case 'o-add': openPicker(el.dataset.list); break;
     case 'pick': {
       const arr = listRef(PK), i = arr.indexOf(el.dataset.id);
+      if (i >= 0 && guarded(PK)) { toast('Na zmenu zámku treba PIN.'); break; }
       if (i >= 0) arr.splice(i, 1); else arr.push(el.dataset.id);
       el.classList.toggle('on', i < 0); save();
       break;
@@ -2654,6 +2718,7 @@ function activate(el, e) {
       const sec = secById(el.dataset.id), cid = PK && PK.member;
       if (!sec || !cid) break;
       const i = sec.chs.indexOf(cid);
+      if (i >= 0 && guarded(sec.id)) { toast('Na zmenu zámku treba PIN.'); break; }
       if (i >= 0) sec.chs.splice(i, 1); else sec.chs.push(cid);
       el.classList.toggle('on', i < 0); save();
       break;
@@ -2667,7 +2732,10 @@ function activate(el, e) {
     case 'f-rem': { const ch = el.dataset.ch, st = +el.dataset.start; closeModal(); S.rem.add(ch + ':' + st); store.set('rem:' + S.libKey, [...S.rem]); toast(`Pripomeniem: ${findProg(ch, st).title} o ${hm(st)}`); afterProgChange(ch, st); break; }
     case 'f-unrem': { const ch = el.dataset.ch, st = +el.dataset.start; closeModal(); S.rem.delete(ch + ':' + st); store.set('rem:' + S.libKey, [...S.rem]); toast('Pripomienka zrušená'); afterProgChange(ch, st); break; }
     case 'f-rec': { const ch = el.dataset.ch, st = +el.dataset.start; closeModal(); const p = findProg(ch, st); scheduleRec(byId[ch], p.title, p.start, p.end).then(() => afterProgChange(ch, st)); break; }
-    case 'f-unrec': case 'r-del': { const r = RECS.find(x => x.id === el.dataset.id); if (S.screen !== 'recs') closeModal(); if (r) removeRec(r); break; }
+    case 'f-unrec': case 'r-del': {
+      const r = RECS.find(x => x.id === el.dataset.id);
+      if (a === 'r-del' && r && (r.status === 'done' || r.status === 'recording') && !el.classList.contains('armed')) { el.classList.add('armed'); toast('Stlač ešte raz a nahrávka sa zmaže'); setTimeout(() => el.classList.remove('armed'), 3000); break; }
+      if (S.screen !== 'recs') closeModal(); if (r) removeRec(r); break; }
     case 'r-play': { const r = RECS.find(x => x.id === el.dataset.id); if (r) playRec(r); break; }
     case 'r-stop': { const r = RECS.find(x => x.id === el.dataset.id); if (r) recStop(r.id).then(refreshRecs).catch(e => toast(e.message)); break; }
     case 'm-lock': { const ch = el.dataset.ch; closeModal(true); toggleChannelLock(ch); break; }
@@ -2780,7 +2848,9 @@ function keyName(e) {
   if (k === 'Backspace') return 'bksp';
   if (k === 'PageUp' || k === 'ChannelUp' || c === 33 || c === 427) return 'chup';
   if (k === 'PageDown' || k === 'ChannelDown' || c === 34 || c === 428) return 'chdown';
-  if (k === ' ' || k === 'MediaPlayPause' || k === 'MediaPlay' || k === 'MediaPause' || c === 415 || c === 19) return 'playpause';
+  if (k === ' ' || k === 'MediaPlayPause') return 'playpause';
+  if (k === 'MediaPlay' || c === 415) return 'mplay';
+  if (k === 'MediaPause' || k === 'Pause' || c === 19) return 'mpause';
   if (k === 'MediaRewind' || c === 412) return 'rew';
   if (k === 'MediaFastForward' || c === 417) return 'ff';
   if (/^[0-9]$/.test(k)) return k;
@@ -2819,7 +2889,7 @@ document.addEventListener('keydown', e => {
     if (k === 'mute') return setMuted(!engine.v.muted);
     if (k === 'volup') return changeVolume(0.1);
     if (k === 'voldown') return changeVolume(-0.1);
-    if (k === 'playpause') return togglePause();
+    if (k === 'playpause' || k === 'mplay' && P.paused || k === 'mpause' && !P.paused) return togglePause();
     if (k === 'stop') return closePlayer();
     // Back with nothing left to go back to (focus already on the top menu) closes the mini player.
     if ((k === 'back' || k === 'bksp') && S.screen === 'home' && nav.cur && nav.cur.closest('.topbar')) { closePlayer(); toast('Okienko zatvorené'); return; }
@@ -2891,7 +2961,8 @@ function playerKey(k) {
   if (k === 'mini') return enterMini();
   if (k === 'chup') return step(1);
   if (k === 'chdown') return step(-1);
-  if (k === 'playpause') { togglePause(); if (!P.osd && !P.panel) showOSD(); return; }
+  if (k === 'mplay' && !P.paused || k === 'mpause' && P.paused) return;   // separate buttons on some remotes
+  if (k === 'playpause' || k === 'mplay' || k === 'mpause') { togglePause(); if (!P.osd && !P.panel) showOSD(); return; }
   if (k === 'rew') return seek(-30);
   if (k === 'ff') return seek(30);
   if (k === 'last') { if (P.last) tune(P.last); else toast('Zatiaľ nie je posledný kanál'); return; }
@@ -3044,6 +3115,8 @@ function checkReminders() {
   if (changed) store.set('rem:' + S.libKey, [...S.rem]);
 }
 setInterval(checkReminders, 15000);
+setInterval(autoRefresh, 5 * 60e3);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(autoRefresh, 3000); });   // a TV waking up
 
 /* ---------- Boot ---------- */
 installTranslator();

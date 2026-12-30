@@ -8,5 +8,12 @@ Spusti `node tools/fake-provider.js <priečinok s médiami>` (port 9001) a `npm 
 * `node tools/qa/xfer.js <port>` – prenos kanálov a kategórií PC → mobil (Android appka simulovaná, relay z Relay.java na <port>) → ďalšie zariadenie
 * `node tools/qa/lang.js` – angličtina ako predvolený jazyk, jazyk zvuku a titulkov, posun času programu
 * `node tools/qa/short.js` – nízky mobil: celá časť pod obrazom sa posúva
+* `node tools/qa/tvnav.js`, `tour0.js`, `buf.js` – navigácia ovládačom, prvý slide úvodu, veľkosť vyrovnávacej pamäte
+* `node tools/qa/features.js [časť názvu]` – menej používané funkcie: zámok, vlastné kategórie, časovač, pripomienky, nahrávanie, dva obrazy, neobvyklé playlisty
+* `node tools/qa/xtream.js` – playlist cez prihlásenie Xtream Codes vrátane archívu a odoslania z mobilu
+* `node tools/qa/smooth.js` – koľko stojí obraz, keď poskytovateľ ukončí spojenie (spúšťa si vlastných poskytovateľov)
+
+`features.js` a `xtream.js` potrebujú `node tools/fake-xtream.js` (port 9002). `xfer.js` potrebuje aj `dist` na porte 8099.
+Android prehrávač: `cd android && ./gradlew testDebugUnitTest` (skutočný ExoPlayer proti falošnému poskytovateľovi).
 
 Každý riadok je `ok` alebo `FAIL`, na konci `ALL OK`.

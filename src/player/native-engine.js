@@ -8,7 +8,7 @@ import { probe, guessKind } from '../data/net.js';
 import { langLabel } from './engine.js';
 
 const NP = registerPlugin('NativePlayer');
-export const nativeOpts = { afr: false, buf: 'auto' };   // buf: buffer profile low / auto / big / max   // TV boxes: switch the screen to the video's frame rate
+export const nativeOpts = { afr: false, buf: 'auto' };   // afr: TV boxes switch the screen to the video's frame rate; buf: buffer profile low / auto / big / max
 const SOFT = new Set();   // channels that needed the app's own audio decoder (remembered until restart)
 const engines = new Map();
 let wired = false;
@@ -76,7 +76,7 @@ export class NativeEngine {
 
   async open(src) {
     const token = ++this.token;
-    clearTimeout(this.retryT);
+    clearTimeout(this.retryT); clearTimeout(this.okT); this.okT = 0;
     this.src = { live: true, ...src };
     this.attempt = 0; this.everPlayed = false; this.stalls = 0;
     this.t = {}; this.tr = { audio: [], text: [], video: [] };
@@ -99,7 +99,7 @@ export class NativeEngine {
     this.layout(true);
     this.lastProgress = Date.now();
     try {
-      await NP.open({ id: this.nid, url: s.url, ua: s.ua || '', ref: s.ref || '', kind: kind === 'unknown' ? '' : kind, startAt: s.startAt || 0, soft: !!s.soft || SOFT.has(s.url), afr: nativeOpts.afr, buf: nativeOpts.buf });
+      await NP.open({ id: this.nid, url: s.url, ua: s.ua || '', ref: s.ref || '', kind: kind === 'unknown' ? '' : kind, startAt: s.startAt || 0, soft: !!s.soft || SOFT.has(s.url), afr: nativeOpts.afr, buf: nativeOpts.buf, live: !!s.live });
     } catch (e) { this.fail('network', e.message); }
     this.sendVolume();
   }
@@ -177,7 +177,8 @@ export class NativeEngine {
     if (type === 'codec') { NP.stop({ id: this.nid }).catch(() => {}); this.set('error', { type, detail }); return; }
     this.attempt++;
     if (this.attempt > (this.everPlayed ? 8 : 3)) { NP.stop({ id: this.nid }).catch(() => {}); this.set('error', { type, detail }); return; }
-    const delay = Math.min(10000, 1000 * 2 ** (this.attempt - 1));
+    // A channel that was playing and got cut off comes back at once; then with growing pauses.
+    const delay = this.attempt === 1 && this.everPlayed && type === 'network' ? 200 : Math.min(10000, 1000 * 2 ** (this.attempt - 1));
     const s = this.src;
     if (!s.live) s.startAt = this.v.currentTime || s.startAt;
     this.set('reconnecting', { attempt: this.attempt, detail });

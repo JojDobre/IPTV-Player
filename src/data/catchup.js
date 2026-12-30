@@ -4,11 +4,18 @@
 
 const pad = (n, w = 2) => String(n).padStart(w, '0');
 
-function fmt(sec, pattern, utc = true) {
+/** Wall clock in a named time zone (Xtream servers say theirs), or null when the name is unknown here. */
+function inZone(d, tz) {
+  try {
+    const o = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(d).map(p => [p.type, +p.value]));
+    return { Y: o.year, m: o.month, d: o.day, H: o.hour, M: o.minute, S: o.second };
+  } catch { return null; }
+}
+function fmt(sec, pattern, utc = true, tz = '') {
   const d = new Date(sec * 1000);
-  const g = utc
+  const g = (tz && inZone(d, tz)) || (utc
     ? { Y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), H: d.getUTCHours(), M: d.getUTCMinutes(), S: d.getUTCSeconds() }
-    : { Y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate(), H: d.getHours(), M: d.getMinutes(), S: d.getSeconds() };
+    : { Y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate(), H: d.getHours(), M: d.getMinutes(), S: d.getSeconds() });
   return pattern.replace(/[YmdHMS]/g, c => (c === 'Y' ? String(g.Y) : pad(g[c])));
 }
 
@@ -67,8 +74,8 @@ export function catchupUrl(ch, startMs, endMs, nowMs = Date.now()) {
     if (!m) return null;
     const [, host, user, pass, id] = m;
     const minutes = Math.max(1, Math.ceil((t.end - t.start) / 60));
-    // Xtream servers expect the start in their own local time; the box's local time is the usual match.
-    return `${host}/timeshift/${user}/${pass}/${minutes}/${fmt(t.start, 'Y-m-d:H-M', false)}/${id}.ts`;
+    // Xtream servers expect the start in their own local time: the zone they told us, else the box's own.
+    return `${host}/timeshift/${user}/${pass}/${minutes}/${fmt(t.start, 'Y-m-d:H-M', false, c.tz)}/${id}.ts`;
   }
   return c.source ? fillTemplate(c.source, t) : null;
 }

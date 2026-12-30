@@ -93,8 +93,9 @@ export class Engine {
       this.cb.onKind?.(kind);
     }
     this.kind = kind;
+    if (!s.remux) s.wasTs = kind === 'ts';
     // direct: our own server's file (recordings), no relay in between.
-    const url = s.remux ? remuxUrl(s.url, s, s.remux === 'video') : s.direct ? s.url : streamUrl(s.url, s);
+    const url = s.remux ? remuxUrl(s.url, s, s.remux === 'video', s.live && s.wasTs) : s.direct ? s.url : streamUrl(s.url, s, s.live && kind === 'ts');
 
     try {
       if (kind === 'hls' && !preferNative) {
@@ -131,14 +132,13 @@ export class Engine {
       maxBufferHole: 0.5,
       // Start in the best quality (home connections are fast); ABR still steps down if the network cannot keep up.
       abrEwmaDefaultEstimate: 20e6,
+      abrEwmaDefaultEstimateMax: 20e6,
       abrBandWidthUpFactor: 0.8,
-      capLevelToPlayerSize: false,
       // How many segments behind the live edge: more = a late segment from the provider does not stop the picture.
       liveSyncDurationCount: { low: 2, big: 5, max: 8 }[engineOpts.buf] || 3,
       liveMaxLatencyDurationCount: Infinity,
       liveDurationInfinity: true,
       capLevelToPlayerSize: true,
-      abrEwmaDefaultEstimate: 4_000_000,
       nudgeMaxRetry: 6,
       manifestLoadingMaxRetry: 4, manifestLoadingRetryDelay: 600,
       levelLoadingMaxRetry: 6, levelLoadingRetryDelay: 600,
@@ -271,7 +271,8 @@ export class Engine {
     // A channel that never started is most likely offline: give up quickly. One that was playing gets more patience.
     if (this.attempt > (this.everPlayed ? 8 : 3)) { this.teardown(); this.set('error', { type, detail }); return; }
     // The first pause is a full second: providers that allow one connection need a moment to release the old one.
-    const delay = Math.min(10000, 1000 * 2 ** (this.attempt - 1));
+    // One that was playing and got cut off comes back at once, the old connection is already closed.
+    const delay = this.attempt === 1 && this.everPlayed && type === 'network' ? 200 : Math.min(10000, 1000 * 2 ** (this.attempt - 1));
     // Archive playback resumes where it stopped; live goes back to the live edge.
     if (!s.live) s.startAt = this.v.currentTime || s.startAt;
     this.set('reconnecting', { attempt: this.attempt, detail });
@@ -297,7 +298,7 @@ export class Engine {
     if (t !== this.lastT && v.readyState >= 3) {
       this.lastT = t;
       this.progressed();
-      if (this.attempt && Date.now() - this.okSince > 30000) this.attempt = 0;
+      if (Date.now() - this.okSince > 30000) this.attempt = this.mediaRecover = 0;
       return;
     }
     const stuck = Date.now() - this.lastProgress;

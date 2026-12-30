@@ -1,5 +1,5 @@
 // Background work: downloading and parsing the playlist and the EPG, so the UI never stutters.
-import { parseM3U } from './m3u.js';
+import { parseM3U, xtreamLogin, xtreamChannels, xtreamArchive } from './m3u.js';
 import { XmltvParser, nameKey } from './xmltv.js';
 import { idbSet } from './db.js';
 
@@ -7,9 +7,9 @@ const enc = encodeURIComponent;
 // o.relay is the relay's base address (the worker cannot know it: in the Android app it is not this page's origin).
 const via = (url, o) => (o.relay ? `${o.relay}/api/fetch?url=${enc(url)}${o.ua ? `&ua=${enc(o.ua)}` : ''}` : url);
 
-async function open(url, o) {
+async function open(url, o, signal) {
   let r;
-  try { r = await fetch(via(url, o)); } catch (e) { throw new Error('Nepodarilo sa spojiť so serverom poskytovateľa.'); }
+  try { r = await fetch(via(url, o), { signal }); } catch (e) { throw new Error('Nepodarilo sa spojiť so serverom poskytovateľa.'); }
   if (!r.ok) {
     let msg = '';
     try { msg = (await r.text()).slice(0, 200); } catch {}
@@ -35,7 +35,29 @@ async function textStream(r, onBytes) {
   return (gz ? raw.pipeThrough(new DecompressionStream('gzip')) : raw).pipeThrough(new TextDecoderStream());
 }
 
+/** The playlist; for an Xtream Codes login also what its own API knows (archive, time zone) or, without get.php, all of it. */
 async function m3u(msg, post) {
+  const x = xtreamLogin(msg.url);
+  let res, err;
+  try { res = await m3uFile(msg, post); } catch (e) { if (!x) throw e; err = e; }
+  if (!x) return res;
+  const api = async a => {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), 60000);
+    try { return await (await open(`${x.base}/player_api.php?username=${enc(x.user)}&password=${enc(x.pass)}${a ? '&action=' + a : ''}`, msg, c.signal)).json(); } finally { clearTimeout(t); }
+  };
+  try {
+    const me = await api('');
+    if (me && me.user_info && +me.user_info.auth === 0) throw new Error('Server odmietol prístup (skontroluj meno, heslo alebo platnosť predplatného).');
+    const streams = await api('get_live_streams');
+    if (!Array.isArray(streams)) throw new Error('player_api');
+    if (!res || !res.channels.length) res = xtreamChannels(x, streams, await api('get_live_categories').catch(() => []));
+    xtreamArchive(res.channels, streams, me && me.server_info && me.server_info.timezone);
+  } catch (e) {
+    if (!res) throw err;   // neither way worked: the playlist's own error says it best
+  }
+  return res;
+}
+async function m3uFile(msg, post) {
   const r = await open(msg.url, msg);
   const total = +r.headers.get('content-length') || 0;
   const s = await textStream(r, b => post({ progress: { bytes: b, total } }));
@@ -65,7 +87,8 @@ async function epg(msg, post) {
   const parser = new XmltvParser({
     onChannel(c) { if (!epgToIds.has(c.id)) epgToIds.set(c.id, resolve(c.id, c.names)); },
     onProgramme(p) {
-      if (!(p.stop > from && p.start < to)) return;
+      // The end is optional in XMLTV; the next programme's start fills it in below.
+      if (!(p.start < to && (p.stop > from || !(p.stop > 0) && p.start > from))) return;
       if (!epgToIds.has(p.channel)) epgToIds.set(p.channel, resolve(p.channel));
       const ids = epgToIds.get(p.channel);
       if (!ids) return;
@@ -78,14 +101,19 @@ async function epg(msg, post) {
   for (const url of msg.urls) {
     let r;
     try { r = await open(url, msg); } catch (e) { if (msg.urls.length === 1) throw e; post({ warn: `${url}: ${e.message}` }); continue; }
-    const total = +r.headers.get('content-length') || 0;
-    const base = bytes;
-    const s = await textStream(r, b => { bytes = base + b; if (bytes - lastPost > 2e6) { lastPost = bytes; post({ progress: { bytes, total: total ? base + total : 0, programmes: count } }); } });
-    const rd = s.getReader();
-    for (;;) { const { value, done } = await rd.read(); if (done) break; parser.push(value); }
+    // With several guides, one that breaks off half-way does not spoil the others. (A single one keeps the last good copy.)
+    try {
+      const total = +r.headers.get('content-length') || 0;
+      const base = bytes;
+      const s = await textStream(r, b => { bytes = base + b; if (bytes - lastPost > 2e6) { lastPost = bytes; post({ progress: { bytes, total: total ? base + total : 0, programmes: count } }); } });
+      const rd = s.getReader();
+      for (;;) { const { value, done } = await rd.read(); if (done) break; parser.push(value); }
+    } catch (e) { if (msg.urls.length === 1) throw e; post({ warn: `${url}: ${e.message}` }); }
+    parser.buf = '';
   }
   for (const k in programmes) {
     const l = programmes[k].sort((a, b) => a[0] - b[0]);
+    l.forEach((p, i) => { if (!(p[1] > 0)) p[1] = l[i + 1] && l[i + 1][0] > p[0] ? l[i + 1][0] : p[0] + 3600e3; });
     const out = [];
     for (const p of l) { const last = out[out.length - 1]; if (last && p[0] < last[1]) { if (p[0] === last[0]) continue; last[1] = p[0]; } out.push(p); }
     programmes[k] = out;

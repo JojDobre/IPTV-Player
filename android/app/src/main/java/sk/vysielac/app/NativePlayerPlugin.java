@@ -65,6 +65,7 @@ public class NativePlayerPlugin extends Plugin {
     private final Map<Integer, Slot> slots = new HashMap<>();
     private FrameLayout back, front;
     private boolean ticking = false;
+    private boolean away = false;   // the app is not on the screen
 
     private class Slot {
         final int id;
@@ -80,6 +81,8 @@ public class NativePlayerPlugin extends Plugin {
         SurfaceView sv;
         boolean onTop;
         boolean afr;
+        boolean live;       // a live channel (not an archive or a recording)
+        boolean released;   // its connection was closed while the app is in the background
         String buf = "auto", builtBuf = "";   // buffer profile from the app's settings: low / auto / big / max
 
         Slot(int id) { this.id = id; }
@@ -149,15 +152,19 @@ public class NativePlayerPlugin extends Plugin {
         DefaultLoadControl.Builder lb = new DefaultLoadControl.Builder();
         switch (s.buf) {
             case "low": lb.setBufferDurationsMs(15000, 50000, 1500, 3000); break;
-            case "big": lb.setBufferDurationsMs(40000, 90000, 6000, 12000).setTargetBufferBytes(64 * 1024 * 1024); break;
-            case "max": lb.setBufferDurationsMs(60000, 150000, 12000, 20000).setTargetBufferBytes(100 * 1024 * 1024); break;
+            case "big": lb.setBufferDurationsMs(40000, 90000, 6000, 12000); break;
+            case "max": lb.setBufferDurationsMs(60000, 150000, 12000, 20000); break;
             default: lb.setBufferDurationsMs(20000, 60000, 2500, 5000);
         }
+        // The reserve lives in the app's own memory. ExoPlayer would take up to 140 MB, which is more than some TV
+        // boxes give an app: near the limit the system keeps stopping the app to free memory and the picture stutters.
+        lb.setTargetBufferBytes(bufferBytes(s.buf, Runtime.getRuntime().maxMemory()));
         s.builtBuf = s.buf;
         DefaultLoadControl load = lb.build();
         // Assume a fast home connection at the start, so HLS begins in the best quality instead of climbing up to it.
         DefaultBandwidthMeter bw = new DefaultBandwidthMeter.Builder(getContext()).setInitialBitrateEstimate(20_000_000L).build();
-        s.player = new ExoPlayer.Builder(getContext(), renderers).setLoadControl(load).setBandwidthMeter(bw).build();
+        s.player = new ExoPlayer.Builder(getContext(), renderers).setLoadControl(load).setBandwidthMeter(bw)
+            .setWakeMode(C.WAKE_MODE_NETWORK).build();   // Wi-Fi stays at full speed while playing
         s.player.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS);
         attachSurface(s);
 
@@ -200,6 +207,12 @@ public class NativePlayerPlugin extends Plugin {
             @Override
             public void onCues(@NonNull CueGroup cues) { me.subs.setCues(cues.cues); }
         });
+    }
+
+    /** Memory for the reserve: at most a third of what the device lets the app use (two pictures may play at once). */
+    static int bufferBytes(String buf, long heap) {
+        long want = ("max".equals(buf) ? 220L : "big".equals(buf) ? 160L : 130L) << 20;
+        return (int) Math.max(24L << 20, Math.min(want, heap / 3));
     }
 
     private void attachSurface(Slot s) {
@@ -304,6 +317,26 @@ public class NativePlayerPlugin extends Plugin {
         notifyListeners("tracks", e);
     }
 
+    private void emitTime(Slot s) {
+        JSObject e = new JSObject();
+        e.put("id", s.id);
+        e.put("pos", s.player.getCurrentPosition() / 1000.0);
+        long d = s.player.getDuration();
+        e.put("dur", d == C.TIME_UNSET ? -1 : d / 1000.0);
+        e.put("buf", s.player.getBufferedPosition() / 1000.0);
+        e.put("live", s.player.isCurrentMediaItemLive());
+        e.put("seekable", s.player.isCurrentMediaItemSeekable());
+        e.put("playing", s.player.isPlaying());
+        e.put("want", s.player.getPlayWhenReady());
+        DecoderCounters dc = s.player.getVideoDecoderCounters();
+        if (dc != null) {
+            dc.ensureUpdated();
+            e.put("dropped", dc.droppedBufferCount);
+            e.put("frames", dc.renderedOutputBufferCount + dc.droppedBufferCount);
+        }
+        notifyListeners("time", e);
+    }
+
     private void startTicking() {
         if (ticking) return;
         ticking = true;
@@ -312,23 +345,7 @@ public class NativePlayerPlugin extends Plugin {
             public void run() {
                 for (Slot s : slots.values()) {
                     if (s.player.getPlaybackState() == Player.STATE_IDLE && !"error".equals(s.state)) continue;
-                    JSObject e = new JSObject();
-                    e.put("id", s.id);
-                    e.put("pos", s.player.getCurrentPosition() / 1000.0);
-                    long d = s.player.getDuration();
-                    e.put("dur", d == C.TIME_UNSET ? -1 : d / 1000.0);
-                    e.put("buf", s.player.getBufferedPosition() / 1000.0);
-                    e.put("live", s.player.isCurrentMediaItemLive());
-                    e.put("seekable", s.player.isCurrentMediaItemSeekable());
-                    e.put("playing", s.player.isPlaying());
-                    e.put("want", s.player.getPlayWhenReady());
-                    DecoderCounters dc = s.player.getVideoDecoderCounters();
-                    if (dc != null) {
-                        dc.ensureUpdated();
-                        e.put("dropped", dc.droppedBufferCount);
-                        e.put("frames", dc.renderedOutputBufferCount + dc.droppedBufferCount);
-                    }
-                    notifyListeners("time", e);
+                    emitTime(s);
                 }
                 main.postDelayed(this, 250);
             }
@@ -354,35 +371,41 @@ public class NativePlayerPlugin extends Plugin {
         boolean soft = Boolean.TRUE.equals(call.getBoolean("soft", false));
         boolean afr = Boolean.TRUE.equals(call.getBoolean("afr", false));
         String buf = call.getString("buf", "auto");
+        boolean live = Boolean.TRUE.equals(call.getBoolean("live", false));
         ui(call, () -> {
             Slot s = slot(id);
             s.afr = afr;
+            s.live = live;
+            s.released = false;
             s.buf = buf == null ? "auto" : buf;
             if (s.soft != soft || !s.buf.equals(s.builtBuf)) buildPlayer(s, soft);
+            boolean hls = "hls".equals(kind) || (kind == null || kind.isEmpty()) && url.toLowerCase(java.util.Locale.ROOT).matches(".*\\.m3u8?(\\?.*)?$");
             Map<String, String> headers = new HashMap<>();
             if (ref != null && !ref.isEmpty()) headers.put("Referer", ref);
             DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
                 .setUserAgent(ua != null && !ua.isEmpty() ? ua : Relay.DEFAULT_UA)
                 .setAllowCrossProtocolRedirects(true)
+                // A live MPEG-TS connection that went silent is replaced while the reserve still plays.
                 .setConnectTimeoutMs(12000)
-                .setReadTimeoutMs(20000)
+                .setReadTimeoutMs(live && !hls ? 6000 : 20000)
                 .setDefaultRequestProperties(headers);
             // IPTV MPEG-TS often starts mid-GOP and without access-unit markers: be lenient so the picture comes fast.
             DefaultExtractorsFactory ex = new DefaultExtractorsFactory()
                 .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS)
                 .setConstantBitrateSeekingEnabled(true);
             int tsFlags = DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS;
-            boolean hls = "hls".equals(kind) || (kind == null || kind.isEmpty()) && url.toLowerCase(java.util.Locale.ROOT).matches(".*\\.m3u8?(\\?.*)?$");
             // HLS has its own segment reader: the same leniency (no access-unit delimiters, no IDR at the start)
             // or ExoPlayer buffers half a minute and never shows a frame.
             s.player.setMediaSource(hls
                 ? new HlsMediaSource.Factory(http).setExtractorFactory(new DefaultHlsExtractorFactory(tsFlags, true)).setAllowChunklessPreparation(true).createMediaSource(item(url, "hls", s.buf))
-                : new DefaultMediaSourceFactory(http, ex).createMediaSource(item(url, kind, s.buf)));
+                : new DefaultMediaSourceFactory(live ? LiveTsDataSource.factory(http) : http, ex).createMediaSource(item(url, kind, s.buf)));
             s.state = "loading";
             s.player.prepare();
             if (startAt > 0) s.player.seekTo((long) (startAt * 1000));
             s.player.setVolume(s.volume);
-            s.player.setPlayWhenReady(true);
+            // A channel that reconnects while the app is in the background must not start to play there.
+            s.player.setPlayWhenReady(!away);
+            if (away) s.wasPlaying = true;
         });
     }
 
@@ -405,8 +428,11 @@ public class NativePlayerPlugin extends Plugin {
             if (s == null) return;
             s.player.stop();
             s.player.clearMediaItems();
-            resetRefreshRate();
             s.state = "idle";
+            s.live = s.released = s.wasPlaying = false;
+            boolean other = false;
+            for (Slot o : slots.values()) if (o != s && o.player.getPlaybackState() != Player.STATE_IDLE) other = true;
+            if (!other) resetRefreshRate();   // the other picture still needs it
             s.subs.setCues(java.util.Collections.emptyList());
             s.box.setVisibility(View.GONE);
         });
@@ -502,12 +528,28 @@ public class NativePlayerPlugin extends Plugin {
 
     @Override
     protected void handleOnStop() {
-        for (Slot s : slots.values()) { if (s.player.getPlayWhenReady()) s.wasPlaying = true; s.player.pause(); }
+        away = true;
+        for (Slot s : slots.values()) {
+            if (s.player.getPlayWhenReady()) s.wasPlaying = true;
+            s.player.pause();
+            if (!s.live || s.player.getPlaybackState() == Player.STATE_IDLE) continue;
+            // Let go of the provider: many subscriptions allow one connection, and another device may want it.
+            emitTime(s);
+            s.player.stop();
+            s.released = true;
+        }
     }
 
     @Override
     protected void handleOnResume() {
-        for (Slot s : slots.values()) if (s.wasPlaying) {
+        away = false;
+        for (Slot s : slots.values()) if (s.released) {
+            s.released = false;
+            s.player.seekToDefaultPosition();
+            s.player.prepare();
+            if (s.wasPlaying) s.player.play();
+            s.wasPlaying = false;
+        } else if (s.wasPlaying) {
             // Live: back to the live edge rather than continuing minutes late.
             if (s.player.isCurrentMediaItemLive()) s.player.seekToDefaultPosition();
             s.player.play();

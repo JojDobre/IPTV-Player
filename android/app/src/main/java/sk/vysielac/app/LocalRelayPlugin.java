@@ -81,12 +81,13 @@ public class LocalRelayPlugin extends Plugin {
         }
     }
 
-    /** Playing: screen stays on and, on phones, the system bars hide. */
+    /** Playing: screen stays on and, on phones, the system bars hide. keep = only the screen (the small window). */
     @PluginMethod
     public void playing(PluginCall call) {
         boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        boolean keep = Boolean.TRUE.equals(call.getBoolean("keep", false));
         getActivity().runOnUiThread(() -> {
-            if (on) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (on || keep) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             WindowInsetsControllerCompat c = WindowCompat.getInsetsController(getActivity().getWindow(), getActivity().getWindow().getDecorView());
             c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);

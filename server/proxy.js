@@ -8,6 +8,7 @@
 
 import { Readable } from 'node:stream';
 import { spawn, spawnSync } from 'node:child_process';
+import { TsSplice } from './ts-splice.js';
 
 // ffmpeg is optional. With it, /api/remux re-packs a stream as MPEG-TS with AAC audio, so channels whose
 // sound is AC-3 / E-AC-3 / MP2 (common in DVB-based IPTV) play in Chrome, which cannot decode those.
@@ -27,7 +28,9 @@ function remux(req, res, target, q, log) {
   // so it is converted to H.264 too. That costs CPU; audio-only conversion costs next to nothing.
   const video = q.get('v') === '1';
   if (video) args.push('-hwaccel', 'auto');
-  args.push('-i', target, '-map', '0:v:0?', '-map', '0:a:0?');
+  // A live MPEG-TS channel goes through this relay's own /api/stream, which survives dropped connections.
+  const input = q.get('live') === '1' ? `http://127.0.0.1:${req.socket.localPort}/api/stream?live=1&url=${encodeURIComponent(target)}${q.get('ua') ? `&ua=${encodeURIComponent(q.get('ua'))}` : ''}${q.get('ref') ? `&ref=${encodeURIComponent(q.get('ref'))}` : ''}` : target;
+  args.push('-i', input, '-map', '0:v:0?', '-map', '0:a:0?');
   if (video) args.push('-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-crf', '21', '-maxrate', '10M', '-bufsize', '16M', '-g', '50', '-pix_fmt', 'yuv420p', '-vf', 'yadif=deint=interlaced');
   else args.push('-c:v', 'copy');
   // Only the first audio track (the browser player plays one anyway), timestamps smoothed, packets sent at once.
@@ -138,6 +141,54 @@ function dropHandoff(key, h) {
   h.ac.abort();
 }
 
+const IDLE = 6000;                                // a live connection silent for this long is as good as closed
+const RETRY = [0, 500, 1000, 2000, 3000];          // the player lives off its reserve meanwhile
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const within = (promise, ms) => { let t; return Promise.race([promise, new Promise((_, no) => { t = setTimeout(() => no(new Error('timeout')), ms); })]).finally(() => clearTimeout(t)); };
+
+/**
+ * A live MPEG-TS channel for as long as the player wants it: when the provider ends the connection, a new one is
+ * opened and joined on without a seam. Ends only when the provider refuses for good or sends something unrelated.
+ */
+async function pipeLive(res, reader, first, reopen, log, target) {
+  const sp = new TsSplice();
+  const gone = () => res.destroyed || res.writableEnded;
+  // Resolves false when the client left. Waiting here (a paused player) is not the provider's silence.
+  const send = async b => {
+    if (gone()) return false;
+    if (b.length && !res.write(b)) await new Promise(r => { const f = () => { res.off('drain', f); res.off('close', f); r(); }; res.on('drain', f); res.on('close', f); });
+    return !gone();
+  };
+  if (!await send(sp.push(first))) return;
+  let fails = 0;
+  for (;;) {
+    let since = 0;
+    for (;;) {
+      let x;
+      try { x = await within(reader.read(), IDLE); } catch { break; }
+      if (x.done) break;
+      const out = sp.push(Buffer.from(x.value));
+      if (sp.bad) break;
+      if (out.length && !since) since = Date.now();
+      if (since && Date.now() - since > 3000) fails = 0;
+      if (!await send(out)) return;
+    }
+    reader.cancel().catch(() => {});
+    if (gone()) return;
+    if (sp.bad) break;                             // the player reconnects by itself, with a fresh start
+    reader = null;
+    while (!reader && fails < RETRY.length) {
+      await pause(RETRY[fails++]);
+      if (gone()) return;
+      reader = await reopen().catch(() => null);
+    }
+    if (!reader) break;
+    log(`↻ ${target.replace(/^(https?:\/\/[^/]+).*/, '$1')} – spojenie obnovené bez prerušenia obrazu`);
+    sp.restart();
+  }
+  res.end();
+}
+
 /** Node request handler. Returns false when the path is not ours. */
 export async function handleApi(req, res, { log = () => {} } = {}) {
   const u = new URL(req.url, 'http://local');
@@ -213,6 +264,18 @@ export async function handleApi(req, res, { log = () => {} } = {}) {
       const head = {};
       for (const h of PASS_HEADERS) { const v = up.headers.get(h); if (v) head[h] = v; }
       res.writeHead(up.status, head);
+      if (q.get('live') === '1' && first[0] === 0x47 && !head['content-length'] && !req.headers.range) {
+        const reopen = async () => {
+          const old = cur; cur = new AbortController(); old.abort();
+          const c = cur, r = await within(fetch(target, { headers: upstreamHeaders(req, q), redirect: 'follow', signal: c.signal }), 8000).catch(e => { c.abort(); throw e; });
+          if (!r.ok || !r.body) { c.abort(); throw new Error(String(r.status)); }
+          return r.body.getReader();
+        };
+        let cur = ac;
+        res.on('close', () => cur.abort());
+        await pipeLive(res, reader, first, reopen, log, target);
+        return true;
+      }
       res.write(first);
       Readable.fromWeb(new ReadableStream({ pull: async c => { const { value, done } = await reader.read(); if (done) c.close(); else c.enqueue(value); }, cancel: () => reader.cancel() })).on('error', () => res.destroy()).pipe(res);
       return true;

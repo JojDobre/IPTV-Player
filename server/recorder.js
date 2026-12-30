@@ -75,12 +75,14 @@ function finalize(it, err = '') {
   for (let n = 1; n <= (it.parts || 0); n++) { const p = partPath(it, n); if (existsSync(p) && statSync(p).size > 50e3) parts.push(p); }
   if (!parts.length) { it.status = 'failed'; it.error = err.trim().split('\n').pop() || 'Stream sa nepodarilo nahrať.'; save(); return; }
   it.status = 'processing'; save();
+  const stopped = statSync(parts.at(-1)).mtimeMs;   // when the last picture came in, also after a server restart
   const out = join(DIR, `${it.base}.mp4`), list = join(DIR, `${it.base}.txt`);
   writeFileSync(list, parts.map(p => `file '${p.replace(/'/g, "'\\''")}'`).join('\n'));
   const p = spawn(FF(), ['-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-map', '0:v:0?', '-map', '0:a?',
     '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-y', out], { stdio: 'ignore' });
   p.on('close', code => {
     rmSync(list, { force: true });
+    if (!items.includes(it)) { rmSync(out, { force: true }); return; }   // deleted while it was being joined
     if (code === 0 && existsSync(out) && statSync(out).size > 50e3) {
       parts.forEach(f => rmSync(f, { force: true }));
       it.file = out;
@@ -95,7 +97,7 @@ function finalize(it, err = '') {
     }
     it.status = 'done';
     it.size = existsSync(it.file) ? statSync(it.file).size : 0;
-    it.duration = Math.round((Date.now() - it.recStart) / 1000);
+    it.duration = Math.max(0, Math.round((stopped - it.recStart) / 1000));
     save();
     log(`✓ nahrávka hotová: ${it.title}`);
   });

@@ -6,7 +6,7 @@ export function decodeXml(s) {
   if (!s) return '';
   s = s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
   return s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) => {
-    if (e[0] === '#') { const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return Number.isFinite(n) ? String.fromCodePoint(n) : m; }
+    if (e[0] === '#') { const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m; }
     return ENT[e.toLowerCase()] ?? m;
   }).trim();
 }
