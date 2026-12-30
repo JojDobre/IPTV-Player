@@ -9,7 +9,7 @@ const MAX_BACK = 60 * 90000, MAX_GAP = 10 * 90000, STEP = 3600;   // 90 kHz tick
 const PATIENCE = 400;    // ms: what the player already has comes in one burst; at the speed of live it is not a repeat
 
 /** a - b for 33-bit timestamps that wrap around. */
-const diff = (a, b) => { let d = (a - b) % WRAP; if (d > WRAP / 2) d -= WRAP; if (d < -WRAP / 2) d += WRAP; return d; };
+export const diff = (a, b) => { let d = (a - b) % WRAP; if (d > WRAP / 2) d -= WRAP; if (d < -WRAP / 2) d += WRAP; return d; };
 const stamp = (b, i) => ((b[i] >> 1) & 7) * 2 ** 30 + ((b[i + 1] << 22) | ((b[i + 2] >> 1) << 15) | (b[i + 3] << 7) | (b[i + 4] >> 1));
 const put = (b, i, v) => {
   b[i] = (b[i] & 0xf1) | (Math.floor(v / 2 ** 30) & 7) << 1;
@@ -33,7 +33,7 @@ function shift(b, p, off) {
 }
 
 /** Decoding time of the picture or sound that starts in this packet, or -1. */
-function startOf(b, p) {
+export function startOf(b, p) {
   if (!(b[p + 1] & 0x40)) return -1;
   const afc = (b[p + 3] >> 4) & 3;
   if (!(afc & 1)) return -1;

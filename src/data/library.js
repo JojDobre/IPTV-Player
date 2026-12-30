@@ -25,6 +25,12 @@ export const loadEpg = (urls, channels, opts, onProgress) => call('epg', {
   channels: channels.map(c => ({ id: c.id, tvgId: c.tvgId, tvgName: c.tvgName, name: c.name })),
 }, onProgress);
 
+/** Films and series: accounts = [{ id, x: { base, user, pass }, ua }]. */
+export const loadVod = (accounts, sig, onProgress) => call('vod', { accounts, sig }, onProgress);
+export const getVod = () => idbGet('vod');
+export const clearVod = () => idbDel('vod');
+export const xtream = (a, action, params) => call('xapi', { x: a.x, ua: a.ua || '', action, params });
+
 export const getLibrary = () => idbGet('library');
 export const setLibrary = lib => idbSet('library', lib);
 export const getEpg = () => idbGet('epg');

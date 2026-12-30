@@ -77,6 +77,7 @@
       <button class="nav-item f" data-act="screen" data-screen="home" data-group="nav"><svg class="ic"><use href="#i-home"/></svg><span>Domov</span></button>
       <button class="nav-item f" data-act="screen" data-screen="channels" data-group="nav"><svg class="ic"><use href="#i-grid"/></svg><span>Kanály</span></button>
       <button class="nav-item f" data-act="screen" data-screen="guide" data-group="nav"><svg class="ic"><use href="#i-guide"/></svg><span>Program</span></button>
+      <button class="nav-item f" id="navVod" data-act="screen" data-screen="vod" data-group="nav" hidden><svg class="ic"><use href="#i-film"/></svg><span>Filmy</span></button>
       <button class="nav-item f" id="navRecs" data-act="screen" data-screen="recs" data-group="nav" hidden><svg class="ic"><use href="#i-rec"/></svg><span>Nahrávky</span></button>
       <button class="nav-item icon-only f" data-act="screen" data-screen="search" data-group="nav" aria-label="Hľadať"><svg class="ic"><use href="#i-search"/></svg><span>Hľadať</span></button>
       <button class="nav-item icon-only f" data-act="screen" data-screen="settings" data-group="nav" aria-label="Nastavenia"><svg class="ic"><use href="#i-settings"/></svg><span>Nastavenia</span></button>
@@ -122,14 +123,24 @@
       <div class="results" id="results"></div>
     </section>
 
+    <section class="screen pad" id="s-vod" data-screen="vod" hidden>
+      <div class="s-head"><h2 class="s-title">Filmy a seriály</h2><span class="s-sub" id="vodCount"></span></div>
+      <div class="chips" id="vodKinds"></div>
+      <div class="chips hscroll" id="vodCats"></div>
+      <div id="vodGo"></div>
+      <div class="vgrid" id="vodGrid"></div>
+    </section>
+
+    <section class="screen pad" id="s-title" data-screen="title" hidden><div id="title"></div></section>
+
     <section class="screen pad" id="s-recs" data-screen="recs" hidden>
       <div class="s-head"><h2 class="s-title">Nahrávky</h2><span class="s-sub" id="recSub"></span></div>
       <div class="recs" id="recList"></div>
     </section>
 
     <section class="screen pad" id="s-settings" data-screen="settings" hidden>
-      <div class="s-head"><h2 class="s-title">Nastavenia</h2><span class="s-sub">Zmeny vidíš hneď</span></div>
-      <div class="set-wrap" id="settings"></div>
+      <div class="s-head"><div class="set-head"><button class="round-btn f" id="setBack" data-act="set-page" data-group="main" aria-label="Späť" hidden><svg class="ic"><use href="#i-back"/></svg></button><h2 class="s-title" id="setTitle">Nastavenia</h2></div><span class="s-sub" id="setSub">Zmeny vidíš hneď</span></div>
+      <div id="settings"></div>
     </section>
 
     <section class="screen pad org-screen" id="s-organize" data-screen="organize" hidden>
@@ -194,6 +205,8 @@
           <button class="cbtn f m-hide" data-act="p-down" aria-label="Predchádzajúci kanál"><svg class="ic"><use href="#i-down"/></svg><span class="tip">Kanál −</span></button>
           <button class="cbtn f" data-act="p-list" aria-label="Zoznam kanálov"><svg class="ic"><use href="#i-list"/></svg><span class="tip">Kanály</span></button>
           <button class="cbtn f" data-act="p-prog" aria-label="Program kanála"><svg class="ic"><use href="#i-guide"/></svg><span class="tip">Program</span></button>
+          <button class="cbtn f" id="cNextEp" data-act="v-next" aria-label="Ďalšia časť" hidden><svg class="ic"><use href="#i-ff"/></svg><span class="tip">Ďalšia časť</span></button>
+          <button class="cbtn f" id="cEps" data-act="v-eps" aria-label="Časti" hidden><svg class="ic"><use href="#i-list"/></svg><span class="tip">Časti</span></button>
           <button class="cbtn f" data-act="p-audio" aria-label="Zvuk a titulky"><svg class="ic"><use href="#i-audio"/></svg><span class="tip">Zvuk a titulky</span></button>
           <button class="cbtn f m-hide" id="cRec" data-act="p-rec" aria-label="Nahrať" hidden><svg class="ic"><use href="#i-rec"/></svg><span class="tip">Nahrať reláciu</span></button>
           <button class="cbtn f m-hide" id="cSleep" data-act="p-sleep" aria-label="Časovač vypnutia"><svg class="ic"><use href="#i-moon"/></svg><span class="tip">Časovač vypnutia</span></button>
@@ -237,7 +250,7 @@
       <div class="bnext" id="bNext"></div>
     </div>
   </div>
-  <div class="p-hint" id="pHint"><span class="key-only">↑ ↓ kanál · ← zoznam · → program · OK ovládanie · Esc späť</span><span class="touch-only">Potiahni hore alebo dole pre zmenu kanála · ťukni pre ovládanie</span></div>
+  <div class="p-hint" id="pHint"><span class="key-only">↑ ↓ kanál · ← zoznam · → program · OK ovládanie · Esc späť</span><span class="zap-only">↑ ↓ kanál · ← → zoznam kanálov · OK ovládanie · Esc späť</span><span class="touch-only">Potiahni hore alebo dole pre zmenu kanála · ťukni pre ovládanie</span></div>
 
   <aside class="panel left" id="chPanel" aria-label="Zoznam kanálov"></aside>
   <aside class="panel right" id="sheet"></aside>

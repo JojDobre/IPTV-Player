@@ -9,13 +9,14 @@
 import { Readable } from 'node:stream';
 import { spawn, spawnSync } from 'node:child_process';
 import { TsSplice } from './ts-splice.js';
+import { claim, findSession, startSession, serve, shiftInfo } from './timeshift.js';
 
 // ffmpeg is optional. With it, /api/remux re-packs a stream as MPEG-TS with AAC audio, so channels whose
 // sound is AC-3 / E-AC-3 / MP2 (common in DVB-based IPTV) play in Chrome, which cannot decode those.
-let ffmpegOk = null;
+let ffmpegOk = null, ffmpegVer = 99;   // builds without a version number are recent ones
 export function hasFfmpeg() {
   if (ffmpegOk === null) {
-    try { ffmpegOk = spawnSync(process.env.FFMPEG || 'ffmpeg', ['-version'], { timeout: 4000 }).status === 0; } catch { ffmpegOk = false; }
+    try { const r = spawnSync(process.env.FFMPEG || 'ffmpeg', ['-version'], { timeout: 4000 }); ffmpegOk = r.status === 0; ffmpegVer = +(/version n?(\d+\.\d+)/.exec(r.stdout) || [0, 99])[1]; } catch { ffmpegOk = false; }
   }
   return ffmpegOk;
 }
@@ -29,7 +30,10 @@ function remux(req, res, target, q, log) {
   const video = q.get('v') === '1';
   if (video) args.push('-hwaccel', 'auto');
   // A live MPEG-TS channel goes through this relay's own /api/stream, which survives dropped connections.
-  const input = q.get('live') === '1' ? `http://127.0.0.1:${req.socket.localPort}/api/stream?live=1&url=${encodeURIComponent(target)}${q.get('ua') ? `&ua=${encodeURIComponent(q.get('ua'))}` : ''}${q.get('ref') ? `&ref=${encodeURIComponent(q.get('ref'))}` : ''}` : target;
+  const input = q.get('live') === '1' ? `http://127.0.0.1:${req.socket.localPort}/api/stream?${new URLSearchParams([...q].filter(([k]) => k !== 'v'))}` : target;
+  // Films: no faster than they are watched, or the browser's memory overflows.
+  if (q.get('vod') === '1') { if (ffmpegVer >= 6.1) args.push('-readrate', '1', '-readrate_initial_burst', '30'); else if (ffmpegVer >= 5) args.push('-readrate', '1.05'); }
+  if (+q.get('ss') > 0) args.push('-ss', String(+q.get('ss')));   // films: from this second on
   args.push('-i', input, '-map', '0:v:0?', '-map', '0:a:0?');
   if (video) args.push('-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-crf', '21', '-maxrate', '10M', '-bufsize', '16M', '-g', '50', '-pix_fmt', 'yuv420p', '-vf', 'yadif=deint=interlaced');
   else args.push('-c:v', 'copy');
@@ -48,7 +52,7 @@ function remux(req, res, target, q, log) {
 /** Codecs of a stream via ffprobe, to tell the user exactly what the browser could not play. */
 function info(res, target, q) {
   const args = ['-v', 'error', '-user_agent', q.get('ua') || DEFAULT_UA, '-rw_timeout', '8000000', '-analyzeduration', '4000000', '-probesize', '4000000',
-    '-show_entries', 'stream=codec_type,codec_name,profile,width,height,pix_fmt,field_order,channels', '-of', 'json', target];
+    '-show_entries', 'stream=codec_type,codec_name,profile,width,height,pix_fmt,field_order,channels:format=duration', '-of', 'json', target];
   const ff = spawn(process.env.FFPROBE || 'ffprobe', args, { stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   const kill = setTimeout(() => ff.kill('SIGKILL'), 12000);
@@ -56,10 +60,10 @@ function info(res, target, q) {
   ff.on('error', () => {});
   ff.on('close', () => {
     clearTimeout(kill);
-    let streams = [];
-    try { streams = JSON.parse(out).streams || []; } catch {}
+    let streams = [], duration = 0;
+    try { const j = JSON.parse(out); streams = j.streams || []; duration = +(j.format && j.format.duration) || 0; } catch {}
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ streams }));
+    res.end(JSON.stringify({ streams, duration }));
   });
   res.on('close', () => ff.kill('SIGKILL'));
 }
@@ -201,8 +205,11 @@ export async function handleApi(req, res, { log = () => {} } = {}) {
   if (route === 'ping') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, ffmpeg: hasFfmpeg(), rec: true })); return true; }
   if (route === 'pair-start' || route === 'pair-poll' || route === 'share-start') { const { pairApi } = await import('./pair.js'); pairApi(route, req, res, q); return true; }
   if (route === 'rec' || route.startsWith('rec/')) { const { handleRec } = await import('./recorder.js'); await handleRec(route, req, res, q); return true; }
+  const sid = q.get('sid') || '';
+  if (route === 'shift') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(shiftInfo(sid, q.get('end') === '1'))); return true; }
   if (!isHttp(target)) { res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' }); res.end('Chýba alebo je neplatná adresa (url).'); return true; }
   if (route === 'remux') {
+    if (sid && q.get('live') !== '1') claim(sid, null);
     if (!hasFfmpeg()) { res.writeHead(501, { 'content-type': 'text/plain; charset=utf-8' }); res.end('Na tomto PC nie je nainštalovaný ffmpeg.'); return true; }
     remux(req, res, target, q, log);
     return true;
@@ -214,11 +221,17 @@ export async function handleApi(req, res, { log = () => {} } = {}) {
   }
 
   const key = handoffKey(target, q);
+  // Kept live TV (timeshift.js): the same channel is read from what is already here, any other one ends it first.
+  if (sid) claim(sid, key);
+  const minutes = route === 'stream' && q.get('live') === '1' && sid && !req.headers.range ? Math.min(120, +q.get('keep') || 0) : 0;
+  const kept = minutes && findSession(key);
+  if (kept) { await serve(kept, sid, +q.get('back') || 0, res); return true; }
   const pre = route === 'stream' && !req.headers.range ? HANDOFF.get(key) : null;
   if (pre) { HANDOFF.delete(key); clearTimeout(pre.timer); }
   const ac = pre ? pre.ac : new AbortController();
   // The probe's connection outlives the probe response (see HANDOFF); every other request ends with its client.
-  if (route !== 'probe') res.on('close', () => ac.abort());
+  let own = null;
+  if (route !== 'probe') res.on('close', () => { if (!own) ac.abort(); });
   let up = pre ? pre.up : null;
   try {
     if (!up) up = await fetch(target, { headers: upstreamHeaders(req, q), redirect: 'follow', signal: ac.signal });
@@ -263,7 +276,6 @@ export async function handleApi(req, res, { log = () => {} } = {}) {
       }
       const head = {};
       for (const h of PASS_HEADERS) { const v = up.headers.get(h); if (v) head[h] = v; }
-      res.writeHead(up.status, head);
       if (q.get('live') === '1' && first[0] === 0x47 && !head['content-length'] && !req.headers.range) {
         const reopen = async () => {
           const old = cur; cur = new AbortController(); old.abort();
@@ -272,10 +284,16 @@ export async function handleApi(req, res, { log = () => {} } = {}) {
           return r.body.getReader();
         };
         let cur = ac;
+        if (minutes) {
+          try { own = startSession(key, minutes, sink => pipeLive(sink, reader, first, reopen, log, target), () => cur.abort()); } catch (e) { log(`✗ časový posun: ${e.message}`); }
+          if (own) { await serve(own, sid, 0, res); return true; }
+        }
+        res.writeHead(up.status, head);
         res.on('close', () => cur.abort());
         await pipeLive(res, reader, first, reopen, log, target);
         return true;
       }
+      res.writeHead(up.status, head);
       res.write(first);
       Readable.fromWeb(new ReadableStream({ pull: async c => { const { value, done } = await reader.read(); if (done) c.close(); else c.enqueue(value); }, cancel: () => reader.cancel() })).on('error', () => res.destroy()).pipe(res);
       return true;

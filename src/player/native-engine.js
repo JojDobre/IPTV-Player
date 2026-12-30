@@ -8,7 +8,7 @@ import { probe, guessKind } from '../data/net.js';
 import { langLabel } from './engine.js';
 
 const NP = registerPlugin('NativePlayer');
-export const nativeOpts = { afr: false, buf: 'auto' };   // afr: TV boxes switch the screen to the video's frame rate; buf: buffer profile low / auto / big / max
+export const nativeOpts = { afr: false, buf: 'auto', keep: 15 };   // afr: TV boxes switch the screen to the video's frame rate; buf: buffer profile low / auto / big / max; keep: minutes of live TV kept for rewinding
 const SOFT = new Set();   // channels that needed the app's own audio decoder (remembered until restart)
 const engines = new Map();
 let wired = false;
@@ -76,6 +76,7 @@ export class NativeEngine {
 
   async open(src) {
     const token = ++this.token;
+    this.back = 0; this.jump = false;
     clearTimeout(this.retryT); clearTimeout(this.okT); this.okT = 0;
     this.src = { live: true, ...src };
     this.attempt = 0; this.everPlayed = false; this.stalls = 0;
@@ -99,7 +100,7 @@ export class NativeEngine {
     this.layout(true);
     this.lastProgress = Date.now();
     try {
-      await NP.open({ id: this.nid, url: s.url, ua: s.ua || '', ref: s.ref || '', kind: kind === 'unknown' ? '' : kind, startAt: s.startAt || 0, soft: !!s.soft || SOFT.has(s.url), afr: nativeOpts.afr, buf: nativeOpts.buf, live: !!s.live });
+      await NP.open({ id: this.nid, url: s.url, ua: s.ua || '', ref: s.ref || '', kind: kind === 'unknown' ? '' : kind, startAt: s.startAt || 0, soft: !!s.soft || SOFT.has(s.url), afr: nativeOpts.afr, buf: nativeOpts.buf, live: !!s.live, keep: s.live ? nativeOpts.keep : 0, back: s.live ? this.back : 0 });
     } catch (e) { this.fail('network', e.message); }
     this.sendVolume();
   }
@@ -118,7 +119,8 @@ export class NativeEngine {
   layout(force) {
     const el = this.el, r = el.getBoundingClientRect();
     const show = !!this.src && r.width > 2 && r.height > 2 && !el.closest('[hidden]');
-    const front = !!el.closest('#player.mini');
+    // Docked next to the channel list it stays below the page, so dialogs can cover it.
+    const front = !!el.closest('#player.mini') && !document.body.classList.contains('dock');
     const fit = el.classList.contains('ar-fill') ? 'fill' : el.classList.contains('ar-zoom') ? 'zoom' : el.classList.contains('ar-43') ? '43' : 'fit';
     const key = show ? [r.left, r.top, r.width, r.height].map(Math.round).join(',') + front + fit : 'hidden';
     if (!force && key === this.lastLayout) return;
@@ -133,6 +135,8 @@ export class NativeEngine {
     if (!this.src) return;
     if (e.state === 'error') { this.fail(e.type || 'network', [e.code, e.detail].filter(Boolean).join(': ')); return; }
     if (e.state === 'playing') {
+      if (this.state !== 'loading' || !this.jump || Date.now() - this.backAt > 700) this.jump = false;
+      else return;   // still the picture from before the jump
       this.everPlayed = true; this.lastProgress = Date.now();
       if (this.attempt && !this.okT) this.okT = setTimeout(() => { this.okT = 0; if (this.state === 'playing') this.attempt = 0; }, 30000);
       this.set('playing');
@@ -140,6 +144,7 @@ export class NativeEngine {
       if (prev === 'playing') this.stalls++;
       if (this.state !== 'loading') this.set('buffering');
     } else if (e.state === 'ended' && this.src.live) this.fail('network', 'Stream skončil');
+    else if (e.state === 'ended') this.cb.onEnded?.();
   }
   onTracksEvent(e) { this.tr = e; this.cb.onTracks?.(); }
   onTime(e) {
@@ -176,11 +181,12 @@ export class NativeEngine {
     }
     if (type === 'codec') { NP.stop({ id: this.nid }).catch(() => {}); this.set('error', { type, detail }); return; }
     this.attempt++;
-    if (this.attempt > (this.everPlayed ? 8 : 3)) { NP.stop({ id: this.nid }).catch(() => {}); this.set('error', { type, detail }); return; }
+    if (this.attempt > (this.src.tries ? (this.everPlayed ? 3 : 1) : this.everPlayed ? 8 : 3)) { NP.stop({ id: this.nid }).catch(() => {}); this.set('error', { type, detail }); return; }
     // A channel that was playing and got cut off comes back at once; then with growing pauses.
     const delay = this.attempt === 1 && this.everPlayed && type === 'network' ? 200 : Math.min(10000, 1000 * 2 ** (this.attempt - 1));
     const s = this.src;
     if (!s.live) s.startAt = this.v.currentTime || s.startAt;
+    else if (this.back) this.back = this.t.behind || this.back;
     this.set('reconnecting', { attempt: this.attempt, detail });
     const token = ++this.token;
     clearTimeout(this.retryT);
@@ -195,9 +201,27 @@ export class NativeEngine {
   ahead() { const t = this.t; return Math.max(0, (t.buf || 0) - (t.pos || 0)); }
   earliest() { return this.t.seekable ? 0 : this.v.currentTime; }
   liveEdge() { const t = this.t; return t.seekable && t.dur > 0 ? t.dur : t.pos || 0; }
-  behind() { if (!this.src || !this.src.live || !this.t.live) return null; return Math.max(0, this.liveEdge() - (this.t.pos || 0)); }
-  canBack(sec) { return !!this.t.seekable && this.v.currentTime - sec >= this.earliest() + 0.3; }
+  /** Live TV kept by the app (TimeShift.java): seconds of the past that can be played, or null. */
+  avail() { return this.src && this.src.live && this.t.avail > 0 ? this.t.avail : null; }
+  /** Plays the channel from `back` seconds ago. */
+  openBack(back) {
+    const token = ++this.token;
+    clearTimeout(this.retryT);
+    this.back = Math.max(0, Math.min(back, (this.avail() || 0) - 1));
+    this.attempt = 0; this.backAt = Date.now(); this.jump = true;
+    this.t = { ...this.t, want: true };
+    this.set('loading');
+    // Several presses in a row are one jump.
+    this.retryT = setTimeout(() => { if (token === this.token) { this.back += (Date.now() - this.backAt) / 1000; this.start(token); } }, 350);
+  }
+  behind() {
+    if (this.jump) return this.back + (Date.now() - this.backAt) / 1000;
+    if (this.avail() != null) return Math.max(0, this.t.behind);
+    if (!this.src || !this.src.live || !this.t.live) return null; return Math.max(0, this.liveEdge() - (this.t.pos || 0));
+  }
+  canBack(sec) { if (this.avail() != null) return this.behind() + sec < this.avail() - 1; return !!this.t.seekable && this.v.currentTime - sec >= this.earliest() + 0.3; }
   seekBy(d) {
+    if (this.avail() != null) { const b = Math.max(0, this.behind() - d); this.openBack(b < 8 ? 0 : Math.min(b, this.avail() - 1)); return; }
     if (!this.t.seekable) return;
     const max = this.src && this.src.live ? this.liveEdge() : (this.t.dur > 0 ? this.t.dur - 1 : this.v.currentTime + d);
     const to = Math.max(this.earliest(), Math.min(max, this.v.currentTime + d));
@@ -206,6 +230,11 @@ export class NativeEngine {
   }
   playableEnd() { const t = this.t; return t.dur > 0 ? t.dur : t.buf || 0; }
   stats() { const t = this.t; return { ahead: this.ahead(), goal: 2.5, stalls: this.stalls, dropped: t.dropped || 0, frames: t.frames || 0, native: this.nstate, soft: !!(this.src && this.src.soft), codecs: this.tracks().info.codecs || '' }; }
+
+  // ---- films ----
+  pos() { return this.t.pos || (this.src && this.src.startAt) || 0; }
+  dur() { return this.t.dur > 0 ? this.t.dur : (this.src && this.src.dur) || 0; }
+  seekTo(sec) { this.v.currentTime = sec; }
 
   // ---- tracks ----
   tracks() {

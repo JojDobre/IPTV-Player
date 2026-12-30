@@ -126,4 +126,51 @@ public class LiveTsPlaybackTest {
         assertEquals("ended", 0, r[2]);
         assertTrue("stood still " + r[0] + " ms", r[0] < 9000);
     }
+
+    /** Rewinding: the past comes from the kept files, over the one connection there already is. */
+    @Test
+    public void rewindsFromKeptFiles() throws Exception {
+        String url = "http://127.0.0.1:" + port + "/live/user/pass/100.ts";
+        File dir = new File(System.getProperty("java.io.tmpdir"), "shift-test-" + port);
+        TimeShift shift = new TimeShift(dir);
+        DataSource.Factory ds = shift.factory(new DefaultHttpDataSource.Factory().setReadTimeoutMs(6000));
+        ExoPlayer p = new ExoPlayer.Builder(ApplicationProvider.getApplicationContext(),
+            (h, v, a, t, m) -> new Renderer[] { new FakeRenderer(C.TRACK_TYPE_VIDEO), new FakeRenderer(C.TRACK_TYPE_AUDIO) }).build();
+        MediaItem item = new MediaItem.Builder().setUri(url).setMimeType(MimeTypes.VIDEO_MP2T).build();
+        shift.want(url, 5, 0);
+        p.setMediaSource(new DefaultMediaSourceFactory(ds).createMediaSource(item));
+        p.prepare(); p.play();
+        run(p, 20);
+        double[] a = shift.info();
+        assertTrue("kept " + a[0], a[0] > 15);
+        assertTrue("live: behind " + (a[1] - a[2] - p.getCurrentPosition() / 1000.0), a[1] - a[2] - p.getCurrentPosition() / 1000.0 < 8);
+        shift.want(url, 5, 14);
+        p.setMediaSource(new DefaultMediaSourceFactory(ds).createMediaSource(item));
+        p.prepare();
+        run(p, 5);
+        double[] b = shift.info();
+        double behind = b[1] - b[2] - p.getCurrentPosition() / 1000.0;
+        assertTrue("rewound: behind " + behind, behind > 12 && behind < 20);
+        assertTrue("plays", p.isPlaying() && p.getCurrentPosition() > 2000);
+        java.util.Scanner sc = new java.util.Scanner(new URL("http://127.0.0.1:" + port + "/stat").openStream()).useDelimiter("\\A");
+        String stat = sc.next();
+        assertTrue(stat, stat.contains("\"live\":1,") && stat.contains("\"open\":1"));
+        p.release();
+        shift.end();
+        Thread.sleep(1500);
+        assertEquals("files deleted", 0, dir.listFiles().length);
+        stat = new java.util.Scanner(new URL("http://127.0.0.1:" + port + "/stat").openStream()).useDelimiter("\\A").next();
+        assertTrue(stat, stat.contains("\"open\":0"));
+    }
+
+    private static void run(ExoPlayer p, int seconds) throws Exception {
+        long t0 = System.nanoTime(), last = t0;
+        while (System.nanoTime() - t0 < seconds * 1_000_000_000L) {
+            Thread.sleep(10);
+            long now = System.nanoTime();
+            ShadowSystemClock.advanceBy(Duration.ofNanos(now - last));
+            ShadowLooper.idleMainLooper();
+            last = now;
+        }
+    }
 }

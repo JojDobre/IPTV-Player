@@ -46,7 +46,7 @@ export const EN = {
   'Medzerník, ← →': 'Space, ← →', 'pauza; v ovládaní pretáčanie': 'pause; seek in the controls', 'F, M, + −': 'F, M, + −', 'celá obrazovka, zvuk, hlasitosť': 'full screen, sound, volume',
   'P, D, L': 'P, D, L', 'malé okienko, technické info, posledný kanál': 'mini player, technical info, last channel', 'Pravý klik na kanál': 'Right-click a channel',
   'Prispôsob si to': 'Make it yours', 'Všetko v Nastaveniach.': 'All in Settings.', 'Písmo a ikony': 'Text and icons', 'väčšie písmo, tlačidlá len s ikonami': 'larger text, icon-only buttons',
-  'Jazyk': 'Language', '17 jazykov, aj zvuk a titulky podľa zariadenia': '17 languages, audio and subtitles by device too', 'Vzhľad': 'Look', 'veľkosť a tvar kariet, farba zvýraznenia, štýl': 'card size and shape, highlight colour, style',
+  'Jazyk': 'Language', '23 jazykov, aj zvuk a titulky podľa zariadenia': '23 languages, audio and subtitles by device too', 'Vzhľad': 'Look', 'veľkosť a tvar kariet, farba zvýraznenia, štýl': 'card size and shape, highlight colour, style',
   'Rodičovský zámok': 'Parental lock', 'PIN na kategórie aj jednotlivé kanály': 'a PIN for categories and single channels', 'Po spustení': 'On start', 'pokračovať naposledy pozeraným kanálom': 'continue with the last channel',
   'Poďme na to': "Let's start", 'Pridaj svoj prvý playlist. Adresu ti dal poskytovateľ IPTV (M3U odkaz alebo server, meno a heslo).': 'Add your first playlist. Your IPTV provider gave you the address (an M3U link, or a server, user name and password).',
   'Playlist už máš. Ďalší pridáš v Nastaveniach → Playlist.': 'You already have a playlist. Add more in Settings → Playlist.',
@@ -72,7 +72,7 @@ export const EN = {
   'Beží bez lokálneho servera': 'Running without the local server', 'Obnoviť všetko': 'Refresh all', 'Pridať ďalší playlist': 'Add another playlist',
   // settings
   'Domovská obrazovka': 'Home screen', 'Štýl': 'Style', 'Nočný neón': 'Night neon', 'Liquid glass': 'Liquid glass',
-  'Nočný neón: tmavé pozadie so svetelnými vlnami. Liquid glass: sklenený panel nad rozmazanou farbou, na starších TV môže byť pomalší.': 'Night neon: a dark background with light waves. Liquid glass: glass panels over blurred colour; may be slower on older TVs.',
+ 
   'Riadkov v sekciách': 'Rows per section', 'Naposledy pozerané je vždy jeden riadok': 'Recently watched is always one row', 'Sekcie, kategórie a poradie kanálov': 'Sections, categories and channel order',
   'Playlist': 'Playlist', 'Veľkosť kanálov': 'Channel size', 'Malé': 'Small', 'Stredné': 'Medium', 'Veľké': 'Large', 'Zaoblenie rohov': 'Corner rounding', 'Jemné': 'Subtle', 'Výrazné': 'Strong',
   'Pozadie kanálov': 'Channel background', 'Skutočné logá z playlistu bývajú priehľadné PNG': 'Real logos from playlists are usually transparent PNGs', 'Farba kanála': 'Channel colour', 'Tmavé': 'Dark', 'Svetlé': 'Light',
@@ -203,13 +203,31 @@ export const EN = {
   'Z iného zariadenia': 'From another device', 'Nastavenia → Preniesť: kanály v rovnakom poradí aj s kategóriami': 'Settings → Transfer: the channels in the same order, with their categories',
   'Jazyk': 'Language', 'Nastavenia: appka, zvuk a titulky': 'Settings: the app, audio and subtitles',
   'Jednoduchý': 'Simple', 'Jednoduchý vzhľad': 'Simple look',
-  'Nočný neón: tmavé pozadie so svetelnými vlnami. Liquid glass: sklenený panel nad rozmazanou farbou, na starších TV môže byť pomalší. Jednoduchý: pokojné tmavé pozadie a čisté karty, bez efektov.': 'Night neon: a dark background with light ribbons. Liquid glass: a glass panel over blurred colour, can be slower on older TVs. Simple: a calm dark background and clean cards, no effects.',
+ 
   'Druhé zariadenie neodpovedá': 'The other device does not answer', 'Skúšal som:': 'Tried:', 'Rozumiem': 'Got it',
   'Obe zariadenia musia byť v tej istej Wi-Fi sieti (nie v sieti pre hostí) a mobil nesmie byť len na mobilných dátach.': 'Both devices must be on the same Wi-Fi (not a guest network), and the phone must not be on mobile data only.',
   'PC s Windows:': 'Windows PC:', 'Zabezpečenie Windows → Brána firewall a ochrana siete → Povoliť aplikáciu cez bránu firewall': 'Windows Security → Firewall & network protection → Allow an app through firewall',
   '→ pri': '→ for', '→ pri ': '→ for ', 'zaškrtni': 'tick', 'Súkromná': 'Private', '. Wi-Fi sieť v PC nastav ako': '. Set the Wi-Fi network on the PC to', 'Súkromnú': 'Private',
   'Skúška: otvor v prehliadači mobilu adresu, ktorú ukazuje druhé zariadenie pod QR kódom. Ak sa nenačíta, spojenie blokuje firewall alebo router.': "Test: open the address shown under the other device's QR code in your phone's browser. If it does not load, a firewall or the router blocks the connection.",
   'Adresa tohto zariadenia:': "This device's address:", 'Pripájam sa k druhému zariadeniu…': 'Connecting to the other device…',
+  // films and series, settings pages, rewinding live TV
+  'Filmy': 'Movies', 'Filmy a seriály': 'Movies and series', 'Seriály': 'Series', 'Najnovšie': 'Newest',
+  'Podľa abecedy': 'A to Z', 'Podľa hodnotenia': 'Top rated', 'Všetko': 'All', 'Môj zoznam': 'My list',
+  'Pokračovať v pozeraní': 'Continue watching', 'Načítavam filmy a seriály…': 'Loading movies and series…', 'V tomto účte nie sú žiadne filmy.': 'This account has no movies.', 'V tomto účte nie sú žiadne seriály.': 'This account has no series.',
+  'Filmy a seriály sú zamknuté rodičovským zámkom.': 'Movies and series are locked by the parental lock.', 'Pokračovať': 'Continue', 'V zozname': 'In my list', 'Do zoznamu': 'Add to list',
+  'Hrajú:': 'Cast:', 'Réžia:': 'Director:', 'Videné': 'Watched', 'Tento seriál zatiaľ nemá žiadne časti.': 'This series has no episodes yet.',
+  'Časti': 'Episodes', 'Ďalšia časť': 'Next episode', 'Načítavam film…': 'Loading the movie…', 'Film sa nedá prehrať': 'The movie cannot be played',
+  'Server poskytovateľa ho neposlal. Ak predplatné dovoľuje len jedno pripojenie, vypni ostatné zariadenia a skús znova.': "The provider's server did not send it. If your subscription allows only one connection, turn off your other devices and try again.", 'Kategórie pre dospelých sa pri zapnutom zámku nezobrazujú': 'Adult categories are hidden while the lock is on', 'Zamknúť filmy a seriály': 'Lock movies and series', 'Javisko': 'Stage',
+  "Živý obraz": "Live picture",
+  "Zoznam kanálov ako na klasickej telke. OK pustí kanál na celú obrazovku, šípka doľava alebo doprava obraz zmenší a vráti zoznam.": "A channel list like on an ordinary TV. OK plays the channel full screen; Left or Right shrinks the picture and brings the list back.",
+  "↑ ↓ kanál · ← → zoznam kanálov · OK ovládanie · Esc späť": "↑ ↓ channel · ← → channel list · OK controls · Esc back",
+  "Predchádzajúca kategória": "Previous category",
+  "Ďalšia kategória": "Next category",
+  'Javisko zapnuté': 'Stage look on', 'Tmavé pozadie so svetelnými vlnami': 'Dark background with waves of light', 'Sklenený panel nad rozmazanou farbou. Na starších TV môže byť pomalší.': 'A glass panel over blurred colour. Can be slower on older TVs.', 'Pokojné tmavé pozadie a čisté karty, bez efektov': 'Calm dark background and clean cards, no effects',
+  'Iné rozloženie: menu vľavo, veľký náhľad vybraného kanála a pod ním kategórie v riadkoch': 'A different layout: menu on the left, a large view of the chosen channel and rows of categories below', 'Playlisty': 'Playlists', 'Prehrávanie': 'Playback', 'Program a pomoc': 'Guide and help',
+  'Pridaj svoj prvý playlist': 'Add your first playlist', 'Bez pretáčania': 'No rewinding', 'Zapnutý': 'On', 'Posun času, sprievodca, ovládanie': 'Time shift, tour, controls',
+  'Pretáčanie živého vysielania': 'Rewind live TV', 'Appka si ukladá posledné minúty kanála, aby sa dal pretočiť a pozastaviť aj bez archívu. Zapisuje pri tom do dočasnej pamäte. Na starom zariadení s malým úložiskom to radšej vypni.': 'The app keeps the last minutes of the channel, so you can rewind and pause even without catch-up. It writes to temporary storage all the time, so turn this off on an old device with little space.', 'Záložný zdroj': 'Backup source', 'Keď kanál nejde, appka sama skúsi rovnaký z iného tvojho playlistu': 'When a channel does not work, the app tries the same one from another of your playlists',
+  'Tento kanál nemá archív. Posúvam na najstaršie, čo je uložené.': 'This channel has no catch-up. Going to the oldest moment kept.',
 };
 
 export const EN_T = {
@@ -258,4 +276,9 @@ export const EN_T = {
   'Server poskytovateľa neodpovedá ({0}).': "The provider's server does not answer ({0}).", ' Kanál má: {0}.': ' The channel has: {0}.', '{0} Kanál má: {1}.': '{0} The channel has: {1}.',
   'Presunúť {0}': 'Move {0}', 'Farba {0}': 'Colour {0}', '{0} · ARCHÍV': '{0} · CATCH-UP', '{0} · ŽIVÉ': '{0} · LIVE', 
   'Prehliadač a {0}': 'Browser and {0}', 'Zariadenie nezvláda zvuk tohto kanála ({0})': "The device cannot play this channel's sound ({0})",
+  '{#0} film': '{0} movie', '{#0} filmy': '{0} movies', '{#0} filmov': '{0} movies', '{#0} seriál': '{0} series',
+  '{#0} seriály': '{0} series', '{#0} seriálov': '{0} series', 'Načítavam filmy a seriály… {0}': 'Loading movies and series… {0}', 'Zostáva {0}': '{0} left',
+  '{0}. séria': 'Season {0}', 'Koniec o {0}': 'Ends at {0}', 'Ďalej: {0}': 'Next: {0}', 'Pokračovať {0}': 'Continue {0}',
+  'Prehrať {0}': 'Play {0}', 'Časť {0}': 'Episode {0}', 'Pretáčanie {0} min': 'Rewind {0} min', '{#0} playlist': '{0} playlist',
+  '{#0} playlisty': '{0} playlists', '{#0} playlistov': '{0} playlists', 'Ďalej dozadu to nejde. Uložených je posledných {0} min.': 'This is as far back as it goes. The last {0} min are kept.', '{0} nejde, skúšam záložný zdroj: {1}': '{0} does not work, trying a backup source: {1}',
 };

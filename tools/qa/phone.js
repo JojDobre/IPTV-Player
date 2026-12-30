@@ -141,7 +141,7 @@ const { chromium, devices, sleep, ok, setup, ev, click, addPlaylist, fails } = r
   await click(p, '.nav-item[data-screen=search]'); await sleep(300); await p.fill('#q', 'test'); await sleep(1200);
   ok(await ev(p, () => document.querySelectorAll('#results [data-ch]').length) > 0, 'search finds channels');
   // settings: font size + labels
-  await click(p, '.nav-item[data-screen=settings]'); await sleep(300);
+  await click(p, '.nav-item[data-screen=settings]'); await click(p, '[data-act=set-page][data-id=look]'); await sleep(150); await sleep(300);
   ok(await ev(p, () => document.querySelectorAll('[data-act=set]').length) > 5, 'settings rendered', await ev(p, () => document.querySelectorAll('[data-act=set]').length));
   ok(await ev(p, () => visualViewport.scale) === 1, 'page scale still 1 at the end');
   console.log('errors', errs.length ? errs : 'none');

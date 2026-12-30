@@ -88,7 +88,7 @@ const UA = 'Mozilla/5.0 (Linux; Android 12; BRAVIA 4K Android TV) AppleWebKit/53
     const det = await ev(p, () => document.querySelector('#gDetail').textContent.trim().slice(0, 40)); ok(det.length > 3, 'guide detail follows focus', det);
     await p.screenshot({ path: `tv${w}-guide.png` });
     // settings by keys: toggle one option
-    await click(p, '.nav-item[data-screen=settings]'); await sleep(500); await key('Escape'); await key('ArrowDown', 2);
+    await click(p, '.nav-item[data-screen=settings]'); await click(p, '[data-act=set-page][data-id=play]'); await sleep(150); await sleep(500); await key('Escape'); await key('ArrowDown', 2);
     lost = 0; for (let i = 0; i < 25; i++) { await key('ArrowDown', 1, 250); const x = await cur(); if (!x || !x.vis) lost++; }
     ok(lost === 0, 'settings: focus visible scrolling down', lost);
     await p.screenshot({ path: `tv${w}-settings.png` });

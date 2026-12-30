@@ -7,9 +7,9 @@ import '@fontsource/unbounded/700.css';
 import '@fontsource/unbounded/800.css';
 import '@fontsource/bebas-neue/400.css';
 import '@fontsource/fraunces/600-italic.css';
-import { installTranslator, known, LANG, LOCALE, UI_LANGS } from './i18n.js';
+import { installTranslator, known, tr as trText, LANG, LOCALE, UI_LANGS } from './i18n.js';
 import { buildDemo } from './data/demo.js';
-import { detectRelay, Native, nativeInfo, imgUrl, useRelay, relayHasFfmpeg, streamInfo, canRecord, recList, recAdd, recStop, recDelete, recFileUrl, pairStart, pairPoll, shareStart, shareGet, sharePush, canScan, scanQr } from './data/net.js';
+import { detectRelay, Native, nativeInfo, imgUrl, fileInfo, useRelay, relayHasFfmpeg, streamInfo, canRecord, guessKind, recList, recAdd, recStop, recDelete, recFileUrl, pairStart, pairPoll, shareStart, shareGet, sharePush, canScan, scanQr } from './data/net.js';
 import { xtreamUrls, xtreamLogin } from './data/m3u.js';
 import { nameKey } from './data/xmltv.js';
 import { catchupUrl, hasArchive as hasArchiveReal } from './data/catchup.js';
@@ -136,7 +136,7 @@ const catIcon = s => s.icon === 'auto' ? `<span class="txt-ic">${esc(initials(s.
 const ACCENTS = { white: ['#FFFFFF', '#0A0A17'], amber: ['#F2B84B', '#1B1406'], coral: ['#FF7A59', '#1E0B05'], mint: ['#4FD1A5', '#04170F'], violet: ['#A08CFF', '#0F0A24'], ice: ['#7CC4FF', '#03121F'] };
 const PALETTE = ['#2F6BFF', '#E5394B', '#8B5CF6', '#16A34A', '#F59E0B', '#EC4899', '#0EA5A4', '#F97316'];
 const ICONS = ['auto', 'film', 'ball', 'news', 'kids', 'globe', 'note', 'cup', 'heart', 'sparkle'];
-const DEFAULT_SET = { look: 'classic', secRows: '2', tile: 'm', round: 'med', tilebg: 'tint', nums: 'off', caps: 'on', accent: 'white', hide: '5', lang: 'auto', subs: 'off', resume: 'off', backMini: 'off', pipAuto: 'on', afr: 'on', swipe: 'on', haptic: 'on', fsize: 'm', ui: LANG, labels: 'off', epgShift: '0', buf: 'auto' };
+const DEFAULT_SET = { look: 'classic', secRows: '2', tile: 'm', round: 'med', tilebg: 'tint', nums: 'off', caps: 'on', accent: 'white', hide: '5', lang: 'auto', subs: 'off', resume: 'off', backMini: 'off', pipAuto: 'on', afr: 'on', swipe: 'on', haptic: 'on', fsize: 'm', ui: LANG, labels: 'off', epgShift: '0', buf: 'auto', keep: Native ? '15' : '30', backup: 'on' };
 function defaultSections() {
   return [
     { id: 'recent', type: 'recent', name: 'Naposledy pozerané', color: '#94A3B8', icon: 'hist', show: true },
@@ -272,7 +272,8 @@ function lockRows() {
       has ? `<div class="actions">${UNLOCKED ? `<button class="btn small-btn f" data-act="lock-now" data-group="main">${I('lock')}Zamknúť</button>` : ''}<button class="btn small-btn f" data-act="pin-change" data-group="main">Zmeniť PIN</button><button class="btn small-btn f" data-act="pin-remove" data-group="main">${I('trash')}Zrušiť zámok</button></div>`
         : `<button class="btn small-btn primary f" data-act="pin-change" data-group="main">${I('lock')}Nastaviť PIN</button>`)
     + (has ? setRow('Zamknuté kategórie', cats ? `${cats} ${plural(cats, 'kategória', 'kategórie', 'kategórií')}` : 'Žiadne', `<button class="btn small-btn f" data-act="lock-cats" data-group="main">Vybrať</button>`)
-      + setRow('Zamknuté kanály', `${chans ? countTxt(chans) + ' · ' : ''}Kanál zamkneš podržaním OK (alebo pravým klikom) na kanáli → Zamknúť`, '') : '');
+      + setRow('Zamknuté kanály', `${chans ? countTxt(chans) + ' · ' : ''}Kanál zamkneš podržaním OK (alebo pravým klikom) na kanáli → Zamknúť`, '')
+      + (vodAccounts().length ? setRow('Filmy a seriály', LOCK.vod ? 'Zamknuté' : 'Kategórie pre dospelých sa pri zapnutom zámku nezobrazujú', `<button class="toggle f ${LOCK.vod ? 'on' : ''}" data-act="v-lock" data-group="main" aria-label="Zamknúť filmy a seriály"></button>`) : '') : '');
 }
 function renderLockRows() { const el = $('#lockRows'); if (el) el.innerHTML = lockRows(); }
 const hashStr = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
@@ -309,6 +310,8 @@ function useLibrary(lib, epg) {
   DEFAULTS = { fav: [], recent: [], quick: groups.slice(0, 8).map(g => g.id) };
   S.libKey = 'pl';
   reconcile();
+  if (P.vod) byId.vod = { id: 'vod', n: '', name: P.vod.T.v.n, cat: '', url: '-', logoUrl: '', c1: '#3D4A66', c2: '#8B93A7' };
+  syncVodNav();
 }
 /* Several playlists behave as one: channels follow each other playlist by playlist, groups with the same name
    become one category, and one programme guide covers them all. */
@@ -343,6 +346,7 @@ function useEmpty() {
   DEFAULTS = { fav: [], recent: [], quick: [] };
   S.libKey = 'pl';
   reconcile();
+  syncVodNav();
 }
 function useDemo() {
   const d = buildDemo();
@@ -429,7 +433,9 @@ function twin(el) {
   if (scope) { const s = $(`[data-secid="${CSS.escape(scope.dataset.secid)}"]`); const f = s && $(sel, s); if (f) return f; }
   return $(sel);
 }
-const relTop = (el, sc) => el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
+// The text size setting zooms the page: rectangles come in screen pixels (in older browsers not), scrolling in the page's own.
+const zoomOf = el => Math.round(el.getBoundingClientRect().width / el.offsetWidth * 100) / 100 || 1;
+const relTop = (el, sc) => (el.getBoundingClientRect().top - sc.getBoundingClientRect().top) / zoomOf(sc) + sc.scrollTop;
 function ensureVisible(el) {
   const behavior = reduceMotion ? 'auto' : 'smooth';
   // The guide has a sticky channel column and time ruler, which scrollIntoView knows nothing about.
@@ -446,15 +452,18 @@ function ensureVisible(el) {
     return;
   }
   const sc = el.closest('.hscroll');
+  if (sc && sc.id === 'chChips' && stageOn()) { const r = el.getBoundingClientRect(), b = sc.getBoundingClientRect(); if (r.top < b.top + 40) sc.scrollBy({ top: r.top - b.top - 40, behavior }); else if (r.bottom > b.bottom - 40) sc.scrollBy({ top: r.bottom - b.bottom + 40, behavior }); return; }
   if (sc) {
     const pad = 60, x = el.offsetLeft, w = el.offsetWidth;
     if (x - sc.scrollLeft < pad) sc.scrollTo({ left: x - pad, behavior });
     else if (x + w - sc.scrollLeft > sc.clientWidth - pad) sc.scrollTo({ left: x + w - sc.clientWidth + pad, behavior });
   }
+  if (el.classList.contains('z-row') && isWide()) { zapAt(el); zapCenter(el, behavior); return; }
   if (home.contains(el) && isWide()) {
     if (el.closest('#hero, #pills')) { home.scrollTo({ top: 0, behavior }); return; }
     const sec = el.closest('.sec');
     if (sec) {
+      if (stageOn()) { home.scrollTo({ top: Math.max(0, relTop(sec, home) - $('#hero').offsetHeight), behavior }); return; }
       let top = relTop(sec, home) - 16;
       const bottom = relTop(el, home) + el.offsetHeight + 40;
       if (bottom - top > home.clientHeight) top = bottom - home.clientHeight;
@@ -467,16 +476,33 @@ function ensureVisible(el) {
 }
 function move(dir) {
   const root = activeRoot(); if (!root) return false;
-  const extra = root === app && P.mini ? $('#miniBar') : null;
+  const extra = root === app && P.mini && !document.body.classList.contains('dock') ? $('#miniBar') : null;
   const inRoot = el => root.contains(el) || (extra && extra.contains(el));
   const cur = nav.cur && inRoot(nav.cur) && visible(nav.cur) ? nav.cur : null;
   const items = [...$$('.f', root), ...(extra ? $$('.f', extra) : [])].filter(visible);
   if (!cur) { setFocus(root === app ? pickDefault() : items[0]); return true; }
+  if (cur.classList.contains('z-row') && zapOn()) {
+    // One column: up and down go through the channels, left and right change the category.
+    if (dir === 'left' || dir === 'right') { zapCat(dir === 'left' ? -1 : 1); return true; }
+    const b = $('#zList'); if (dir === 'down' && !cur.nextElementSibling) lazyMore(b);
+    const n = dir === 'down' ? cur.nextElementSibling : cur.previousElementSibling; if (!n) return false;
+    setFocus(n); return true;
+  }
   const r = cur.getBoundingClientRect(), cx = r.left + r.width / 2;
   // Like a TV launcher: up and down go to the nearest row in that direction and pick what lies closest under
   // (or over) the current item; left and right stay in the same row. The top menu is reached only with Back.
   const inNav = cur.closest('#topnav');
-  const pool = items.filter(el => el !== cur && (inNav || !el.closest('#topnav')));
+  let pool = items.filter(el => el !== cur && (inNav || !el.closest('#topnav')));
+  if (root === app && railOn()) {
+    // The menu and the list of categories are columns here: up and down stay inside, left and right cross over.
+    const side = dir === 'left' || dir === 'right', chips = cur.closest('#chChips');
+    if (inNav) { if (dir === 'right') { setFocus(pickDefault()); return true; } if (side) return false; pool = pool.filter(el => el.closest('#topnav')); }
+    else if (stageOn() && S.screen === 'channels' && !(extra && extra.contains(cur))) {
+      if (chips && side) { if (dir === 'left') return false; const m = nav.mem.chCard; setFocus(m && visible(m) ? m : $('#chGrid .f') || cur); return true; }
+      if (!chips && dir === 'left' && !pool.some(el => el.closest('#chGrid') && el.getBoundingClientRect().right <= cur.getBoundingClientRect().left + 4)) { nav.mem.chCard = cur; setFocus($('#chChips .chip.on') || $('#chChips .chip')); return true; }
+      if (!side) pool = pool.filter(el => !!el.closest('#chChips') === !!chips);
+    }
+  }
   let best = null;
   if (dir === 'up' || dir === 'down') {
     const cand = [];
@@ -530,11 +556,13 @@ function pickDefault() {
 function pickDefault0() {
   const m = nav.mem['main:' + S.screen];
   if (m && visible(m)) return m;
-  if (S.screen === 'home') return $('#hero .bcard') || $('#sections .card');
+  if (S.screen === 'home') return $('#zList .at') || $('#hero .bcard') || $('#sections .card') || $('#zList .z-row') || $('#s-home .f');
   if (S.screen === 'guide') return $('#gScroll .prog.now') || $('#gScroll .prog');
   if (S.screen === 'channels') return $('#chGrid .card') || $('#chChips .chip');
   if (S.screen === 'cat') return $('#catGrid .card') || $('#catActions .f');
   if (S.screen === 'search') return $('#q');
+  if (S.screen === 'vod') return $('#vodGo .vcard') || $('#vodGrid .f') || $('#vodKinds .chip');
+  if (S.screen === 'title') return $('#title .btn.primary') || $('#title .f');
   if (S.screen === 'organize') return $(`#orgLeft .org-main[data-id="${S.orgSel}"]`) || $('#orgLeft .f');
   return $('.f', $('#s-' + S.screen));
 }
@@ -543,12 +571,13 @@ function onFocus(el) {
   $$('.sec.has-focus').forEach(r => r.classList.remove('has-focus'));
   const sec = el.closest('#sections .sec'); if (sec) sec.classList.add('has-focus');
   const ch = el.dataset.ch && byId[el.dataset.ch];
+  if (el.classList.contains('z-row')) zapAt(el);
   if (ch && el.closest('#s-home, #s-cat, #s-channels')) { clearTimeout(ambT); ambT = setTimeout(() => setAmbient(ch), 140); }
   if (el.classList.contains('prog')) renderGDetail(el);
 }
 
 /* ---------- Screens ---------- */
-const RAIL_FOR = { cat: 'home', organize: 'settings' };
+const RAIL_FOR = { cat: 'home', organize: 'settings', title: 'vod' };
 function go(name, focus = true) {
   const prev = nav.mem['main:' + name];
   S.screen = name;
@@ -562,6 +591,9 @@ function go(name, focus = true) {
   if (name === 'settings') renderSettings();
   if (name === 'organize') renderOrganizer();
   if (name === 'recs') { renderRecs(); refreshRecs(); }
+  if (name === 'vod') { renderVod(); if (!vodBusy && (!VOD || VOD.sig !== vodSig() || Date.now() - VOD.at > 24 * 3600e3)) loadVod(); }
+  if (name === 'title') { renderTitle(); if (focus) $('#s-title').scrollTop = 0; }
+  syncDock();
   if (focus) { nav.cur = nav.cur && nav.cur.isConnected ? nav.cur : null; setFocus((prev && twin(prev)) || pickDefault()); }
 }
 
@@ -583,7 +615,9 @@ function capHTML(ch, now = Date.now()) {
 const cardBtn = ch => `<button class="card f" data-act="play" data-ch="${ch.id}" data-group="main" aria-label="${ch.n} ${esc(ch.name)}">${artHTML(ch)}${capHTML(ch)}</button>`;
 const cardStatic = ch => `<span class="card">${artHTML(ch)}${capHTML(ch)}</span>`;
 const moreCard = (s, n) => `<button class="card more f" data-act="cat" data-sec="${s.id}" data-group="main"><span class="art" style="--c1:${s.color};--c2:${s.color}"><span class="more-in"><b>+${n}</b><small>Zobraziť všetky</small></span></span><span class="cap"><b>${esc(s.name)}</b><small>Celá sekcia · ${countTxt(secList(s).length)}</small></span></button>`;
-function updateCaps() { const now = Date.now(); $$('.card[data-ch]').forEach(c => { const cap = $('.cap', c); if (cap && byId[c.dataset.ch]) cap.outerHTML = capHTML(byId[c.dataset.ch], now); }); }
+function updateCaps() { const now = Date.now(); $$('.card[data-ch]').forEach(c => { const cap = $('.cap', c); if (cap && byId[c.dataset.ch]) cap.outerHTML = capHTML(byId[c.dataset.ch], now); });
+  $$('.z-row').forEach(r => { const ch = byId[r.dataset.ch]; if (!ch) return; const s = $('small', r); if (s) s.remove(); $('.z-t', r).insertAdjacentHTML('beforeend', zapSub(ch, now)); });
+  if (zapOn() && S.screen === 'home' && byId[$('#hero').dataset.stch]) renderZapInfo(byId[$('#hero').dataset.stch], now); }
 /* Favourites live in the big banners; without any, the banners show what is on now. */
 function featured() {
   const f = secById('fav');
@@ -617,6 +651,8 @@ function secHTML(s, limit) {
 }
 const hkey = sc => sc.id || (sc.closest('.sec') || {}).dataset?.secid;
 function renderHome(prefer) {
+  if (S.set.look === 'stage' && CH.length) return renderStageHome(prefer);
+  if (S.set.look === 'zap' && CH.length) return renderZapHome(prefer);
   const ref = prefer || nav.cur;
   if (!CH.length) {
     $('#heroHead').innerHTML = ''; $('#hero').innerHTML = ''; $('#pills').innerHTML = '';
@@ -639,7 +675,94 @@ function renderHome(prefer) {
   if (!S.ambCh && feat[0]) setAmbient(feat[0]);
   if (ref && !ref.isConnected) { const t = twin(ref); nav.cur = null; if (t && S.screen === 'home' && !P.open && modal.hidden) setFocus(t); }
 }
-function setAmbient(ch) { S.ambCh = ch.id; const a = $('#ambient'); a.style.setProperty('--h1', ch.c1); a.style.setProperty('--h2', ch.c2); }
+/* The "stage" look: one big view of the chosen channel, categories below it as single rows. */
+const stageOn = () => S.set.look === 'stage' && isWide();
+function renderStage(ch, now = Date.now()) {
+  const p = progAt(ch.id, now), nx = progNext(ch.id, p), wide = isWide();
+  const el = $('#hero'); el.dataset.stch = ch.id;
+  el.innerHTML = `<button class="show${wide ? '' : ' f'}" tabindex="-1" data-act="play" data-ch="${ch.id}" style="${tileStyle(ch)}">
+    <span class="sh-id${hasImg(ch) ? ' img' : ''}">${logoHTML(ch)}</span>
+    <span class="sh-txt"><span class="sh-ch"><b>${ch.n}</b><span data-notr>${esc(ch.name)}</span></span>
+      <b class="sh-title"${p.none ? '' : ' data-notr'}>${esc(p.none ? ch.name : p.title)}</b>
+      ${p.none ? `<span class="sh-meta">${esc(catName[ch.cat] || '')}</span>` : `<span class="sh-meta"><span>${hm(p.start)}</span><span class="bar"><i style="width:${frac(p, now) * 100}%"></i></span><span>${hm(p.end)}</span></span>${p.desc ? `<span class="sh-desc" data-notr>${esc(p.desc)}</span>` : ''}`}
+      ${nx ? `<span class="sh-next">Ďalej <b>${hm(nx.start)}</b><span data-notr>${esc(nx.title)}</span></span>` : ''}</span></button>`;
+}
+function renderStageHome(prefer) {
+  const ref = prefer || nav.cur, keepX = {};
+  $$('#s-home .hscroll').forEach(sc => { keepX[hkey(sc)] = sc.scrollLeft; });
+  $('#heroHead').innerHTML = '';
+  $('#pills').innerHTML = S.quick.map(secById).filter(Boolean).map(pillHTML).join('');
+  $('#sections').innerHTML = S.sections.filter(s => s.show && secList(s).length).map(s => {
+    const l = secList(s), CAP = 24;
+    return `<section class="sec" data-secid="${s.id}"><div class="sec-head"><h3>${esc(s.name)}</h3><span class="sec-count">${l.length}</span></div><div class="hscroll scroller">${l.slice(0, CAP).map(cardBtn).join('')}${l.length > CAP ? moreCard(s, l.length - CAP) : ''}</div></section>`;
+  }).join('');
+  $$('#s-home .hscroll').forEach(sc => { const v = keepX[hkey(sc)]; if (v) sc.scrollLeft = v; });
+  const first = $('#sections .card[data-ch]'), ch = (isWide() && byId[S.ambCh]) || (first && byId[first.dataset.ch]) || CH[0];
+  setAmbient(ch); renderStage(ch);
+  if (ref && !ref.isConnected) { const t = twin(ref); nav.cur = null; if (t && S.screen === 'home' && !P.open && modal.hidden) setFocus(t); }
+}
+/* The "zap" look: home is a list of channels next to the picture, like the channel menu of an ordinary TV.
+   Going through the list never starts anything. OK plays the channel full screen; Left or Right in the player
+   shrinks the picture back next to the list, where it keeps playing. */
+const zapOn = () => S.set.look === 'zap' && isWide();
+const railOn = () => stageOn() || zapOn();
+const zapSecs = () => [...S.sections.filter(s => s.show && secList(s).length), { id: 'all', name: 'Všetky kanály' }];
+const zapList = id => id === 'all' ? ordered() : secList(secById(id));
+function zapSec() { const l = zapSecs(), id = store.get('zapSec', ''); return l.find(s => s.id === id) || l.find(s => s.type === 'fav') || l.find(s => s.id === 'all'); }
+const zapSub = (ch, now) => { const p = progAt(ch.id, now); return p.none ? '' : `<small data-notr>${esc(p.title)}</small>`; };
+const zapRow = ch => `<button class="z-row f${P.open && P.ch === ch.id ? ' on' : ''}" data-act="play" data-ch="${ch.id}" data-group="main"><span class="z-n">${ch.n}</span>${artHTML(ch)}<span class="z-t"><b data-notr>${esc(ch.name)}</b>${zapSub(ch, Date.now())}</span><span class="z-on">${I('play')}</span></button>`;
+function renderZapHome(prefer) {
+  const ref = prefer || nav.cur, wide = isWide(), l = zapSecs(), sec = zapSec(), i = l.indexOf(sec), list = zapList(sec.id);
+  const keep = $('#zList') && $('#zList').dataset.sec === sec.id ? $('#zList').scrollTop : 0;
+  $('#heroHead').innerHTML = $('#pills').innerHTML = '';
+  if (!wide) $('#hero').innerHTML = '';
+  const chips = `<div class="chips hscroll z-chips">${l.map(s => `<button class="chip f${s === sec ? ' on' : ''}" data-act="zap-sec" data-v="${s.id}" data-group="main">${esc(s.name)}</button>`).join('')}</div>`;
+  const head = `<div class="z-head"><button class="z-arr" tabindex="-1" data-act="zap-cat" data-v="-1" aria-label="Predchádzajúca kategória">${I('back')}</button><b>${esc(sec.name)}</b><button class="z-arr next" tabindex="-1" data-act="zap-cat" data-v="1" aria-label="Ďalšia kategória">${I('back')}</button><span>${esc(l[(i + 1) % l.length].name)}</span></div>`;
+  $('#sections').innerHTML = (wide ? head : chips) + `<div class="z-list" id="zList" data-sec="${sec.id}"></div>`;
+  const box = $('#zList'), at = Math.max(0, list.findIndex(c => c.id === S.ambCh));
+  lazyFill(box, list, zapRow, Math.max(120, at + 60));
+  box.addEventListener('scroll', () => lazyNear(box, box), { passive: true });
+  if (wide) {
+    box.scrollTop = keep;
+    zapAt(box.children[at]); setAmbient(list[at]); renderZapInfo(list[at]);
+  } else { const c = $('#sections .chip.on'), sc = c.parentNode; sc.scrollLeft = c.offsetLeft - 60; }
+  syncDock();
+  if (ref && !ref.isConnected) { const t = twin(ref); nav.cur = null; if (S.screen === 'home' && (!P.open || P.mini) && modal.hidden) setFocus(t || box.children[wide ? at : 0], { noScroll: !!t && !!keep }); }
+}
+/** The chosen row: it stays marked while the menu has the focus. */
+function zapAt(el) { const o = $('#zList .at'); if (o === el) return; if (o) o.classList.remove('at'); if (el) el.classList.add('at'); }
+function zapCenter(el, behavior) { const b = $('#zList'); b.scrollTo({ top: el.offsetTop - (b.clientHeight - el.offsetHeight) / 2, behavior }); }
+function zapGo(sec, id) {
+  store.set('zapSec', sec); if (id) S.ambCh = id;
+  const inList = !nav.cur || nav.cur.closest('#sections'); if (inList) clearFocus();
+  renderZapHome();
+  const el = isWide() ? $('#zList .at') : $('#sections .chip.on');
+  if (isWide()) zapCenter(el, 'auto');
+  if (inList && (!P.open || P.mini) && modal.hidden) setFocus(el, { noScroll: true });
+}
+function zapCat(d) { const l = zapSecs(), i = l.findIndex(s => s.id === zapSec().id); zapGo(l[(i + d + l.length) % l.length].id); }
+/** Left or Right in the player: back to the list, the picture keeps playing beside it. */
+function zapShrink() {
+  const id = P.ch, sec = zapSec();
+  if (S.screen !== 'home') go('home', false);
+  P.appFocus = null; enterMini();
+  clearFocus(); zapGo(zapList(sec.id).some(c => c.id === id) ? sec.id : 'all', id);
+}
+function renderZapInfo(ch, now = Date.now()) {
+  if (!zapOn()) return;
+  const p = progAt(ch.id, now), nx = progNext(ch.id, p), el = $('#hero'), playing = P.open && P.ch === ch.id; el.dataset.stch = ch.id;
+  el.innerHTML = `<button class="z-pic${hasImg(ch) ? ' img' : ''}" id="zPic" tabindex="-1" data-act="zap-pic" style="${tileStyle(ch)}" aria-label="${esc(ch.name)}">${logoHTML(ch)}</button>
+    <div class="z-info"><span class="sh-ch"><b>${ch.n}</b><span data-notr>${esc(ch.name)}</span></span><b class="sh-title"${p.none ? '' : ' data-notr'}>${esc(p.none ? ch.name : p.title)}</b>
+      ${p.none ? `<span class="sh-meta">${esc(catName[ch.cat] || '')}</span>` : `<span class="sh-meta"><span>${hm(p.start)}</span><span class="bar"><i style="width:${frac(p, now) * 100}%"></i></span><span>${hm(p.end)}</span></span>${p.desc ? `<span class="sh-desc" data-notr>${esc(p.desc)}</span>` : ''}`}
+      <span class="z-foot">${nx ? `<span class="sh-next">Ďalej <b>${hm(nx.start)}</b><span data-notr>${esc(nx.title)}</span></span>` : '<span></span>'}${playing ? '' : '<span class="z-ok">OK spustí kanál</span>'}</span></div>`;
+}
+/** The small picture has its place next to the list; elsewhere in the app it stays in the corner. */
+function syncDock() {
+  const on = P.open && P.mini && zapOn() && S.screen === 'home' && !!$('#zPic');
+  if (on) { const r = $('#zPic').getBoundingClientRect(), st = document.documentElement.style, z = (+st.getPropertyValue('--fz') || 1) / zoomOf($('#zPic')); for (const [k, v] of [['--dx', r.left], ['--dy', r.top], ['--dw', r.width], ['--dh', r.height]]) st.setProperty(k, v * z + 'px'); }
+  document.body.classList.toggle('dock', on);
+}
+function setAmbient(ch) { if (zapOn() && S.screen === 'home' && $('#hero').dataset.stch !== ch.id) renderZapInfo(ch); if (S.set.look === 'stage' && S.screen === 'home' && isWide() && $('#hero').dataset.stch !== ch.id) renderStage(ch); S.ambCh = ch.id; const a = $('#ambient'); a.style.setProperty('--h1', ch.c1); a.style.setProperty('--h2', ch.c2); }
 function renderCat() {
   const s = secById(S.catId); if (!s) return;
   const ic = $('#catIc'); ic.style.setProperty('--sc', s.color); ic.innerHTML = catIcon(s);
@@ -803,15 +926,17 @@ async function renderResults() {
   const box = $('#results');
   if (!q) { box.innerHTML = `<h4>Tvoje obľúbené</h4>` + favIds().map(id => resHTML(byId[id], progAt(id, now))).join(''); return; }
   // Channels by name, then the whole guide: what is on now, what comes later (OK sets a reminder) and what can be replayed.
-  const list = ordered(), R = { ch: [], now: [], later: [], past: [] }, CAP = 60;
+  const list = ordered(), R = { ch: [], now: [], later: [], past: [], vod: [] }, CAP = 60;
+  if (VOD && VOD.sig === vodSig() && !(LOCK.vod && pinHash() && !UNLOCKED)) for (const kind of ['movie', 'series']) for (const v of VOD[kind].items) { if (R.vod.length >= CAP) break; if (norm(v.n).includes(q) && !vodHidden(VOD[kind].cats[v.c] || '')) R.vod.push([kind, v]); }
   for (const c of list) if (R.ch.length < CAP && norm(c.name).includes(q)) R.ch.push(c);
   const show = done => {
     if (run !== searchRun) return;
-    const n = R.ch.length + R.now.length + R.later.length + R.past.length;
+    const n = R.ch.length + R.now.length + R.later.length + R.past.length + R.vod.length;
     const sec = (title, items, fn) => items.length ? `<h4>${title}</h4>` + items.slice(0, CAP).map(fn).join('') : '';
     R.later.sort((a, b) => a.p.start - b.p.start); R.past.sort((a, b) => b.p.start - a.p.start);
     box.innerHTML = (n ? '' : done ? `<p class="empty">Pre „${esc(raw)}“ sme nič nenašli. Skús názov kanála alebo relácie.</p>` : `<h4>Hľadám…</h4>`)
       + sec('Kanály', R.ch, c => resHTML(c, progAt(c.id, now)))
+      + (R.vod.length ? `<h4>Filmy a seriály</h4><div class="hscroll vrow">${R.vod.map(([k, v]) => vodCard(k, v)).join('')}</div>` : '')
       + sec('Práve beží', R.now, h => resHTML(h.c, h.p))
       + sec('Neskôr · OK nastaví pripomienku', R.later, h => progRes(h.c, h.p, 'later'))
       + sec('Z archívu', R.past, h => progRes(h.c, h.p, 'past'))
@@ -839,51 +964,87 @@ const progRes = (c, p, kind) => `<button class="res f" data-act="rprog" data-ch=
 /* Settings */
 const seg = (k, opts) => `<div class="seg">${opts.map(([v, l]) => `<button class="f ${S.set[k] === v ? 'on' : ''}" data-act="set" data-k="${k}" data-v="${v}" data-group="main">${l}</button>`).join('')}</div>`;
 const setRow = (title, sub, ctrl) => `<div class="set-row"><div class="lbl"><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</div>${ctrl}</div>`;
+const LOOKS = [['classic', 'Nočný neón'], ['glass', 'Liquid glass'], ['simple', 'Jednoduchý'], ['stage', 'Javisko'], ['zap', 'Živý obraz']];
+const LOOK_NOTE = {
+  classic: 'Tmavé pozadie so svetelnými vlnami',
+  glass: 'Sklenený panel nad rozmazanou farbou. Na starších TV môže byť pomalší.',
+  simple: 'Pokojné tmavé pozadie a čisté karty, bez efektov',
+  stage: 'Iné rozloženie: menu vľavo, veľký náhľad vybraného kanála a pod ním kategórie v riadkoch',
+  zap: 'Zoznam kanálov ako na klasickej telke. OK pustí kanál na celú obrazovku, šípka doľava alebo doprava obraz zmenší a vráti zoznam.',
+};
+/* Settings: a signpost of tiles, each opens a page of its own (S.setPage; '' = the signpost). */
+const SET_PAGES = [
+  ['playlist', 'link', 'Playlisty', () => (LIB ? [`${LIB.sources.length} ${plural(LIB.sources.length, 'playlist', 'playlisty', 'playlistov')}`, countTxt(CH.length)] : ['Pridaj svoj prvý playlist'])],
+  ['look', 'sparkle', 'Vzhľad', () => [LOOKS.find(l => l[0] === S.set.look)?.[1] || '']],
+  ['home', 'home', 'Domov', () => { const n = S.sections.length - 2; return [`${n} ${plural(n, 'kategória', 'kategórie', 'kategórií')}`]; }],
+  ['play', 'play', 'Prehrávanie', () => [S.set.keep === '0' ? 'Bez pretáčania' : `Pretáčanie ${S.set.keep} min`]],
+  ['audio', 'audio', 'Zvuk a titulky', () => [langName(AUDIO_PREF, S.set.lang)]],
+  ['lang', 'globe', 'Jazyk a písmo', () => [`<i data-notr>${esc(langName(UI_LANGS, S.set.ui))}</i>`]],
+  ['lock', 'lock', 'Rodičovský zámok', () => [pinHash() ? 'Zapnutý' : 'Vypnutý']],
+  ['help', 'settings', 'Program a pomoc', () => ['Posun času, sprievodca, ovládanie']],
+];
 function renderSettings() {
+  const pg = SET_PAGES.find(x => x[0] === S.setPage);
+  $('#setTitle').textContent = pg ? pg[2] : 'Nastavenia';
+  $('#setSub').hidden = !!pg; $('#setBack').hidden = !pg;
+  $('#settings').className = pg ? 'set-page' : 'set-hub';
+  $('#settings').innerHTML = pg ? setPageHTML(pg[0]) : SET_PAGES.map(([id, ic, t, st], i) =>
+    `<button class="set-tile f ${i ? '' : 'big'}" data-act="set-page" data-id="${id}" data-group="main">${I(ic)}<b>${t}</b><small>${st().map(x => `<span>${x}</span>`).join('')}</small></button>`).join('');
+}
+function openSetPage(id) {
+  const from = S.setPage;
+  S.setPage = id; nav.mem['main:settings'] = null; clearFocus();
+  if (S.screen === 'settings') renderSettings(); else { go('settings', false); }
+  $('#s-settings').scrollTop = 0;
+  setFocus(id ? $('#settings .set-row:first-child .seg .on') || $('#settings .f') || $('#setBack') : $(`#settings [data-id="${from}"]`) || $('#settings .f'));
+}
+function setPageHTML(id) {
   const sw = Object.entries(ACCENTS).map(([k, [c]]) => `<button class="swatch f ${S.set.accent === k ? 'on' : ''}" style="--sw:${c}" data-act="set" data-k="accent" data-v="${k}" data-group="main" aria-label="Farba ${k}"></button>`).join('');
   const custom = S.sections.filter(s => s.custom).length;
-  $('#settings').innerHTML = `
-    <div class="set-group"><h3>Domovská obrazovka</h3>
-      ${setRow('Štýl', 'Nočný neón: tmavé pozadie so svetelnými vlnami. Liquid glass: sklenený panel nad rozmazanou farbou, na starších TV môže byť pomalší. Jednoduchý: pokojné tmavé pozadie a čisté karty, bez efektov.', seg('look', [['classic', 'Nočný neón'], ['glass', 'Liquid glass'], ['simple', 'Jednoduchý']]))}
-      ${setRow('Riadkov v sekciách', 'Naposledy pozerané je vždy jeden riadok', seg('secRows', [['1', '1'], ['2', '2'], ['3', '3']]))}
-      ${setRow('Sekcie, kategórie a poradie kanálov', `${S.sections.length - 2} ${plural(S.sections.length - 2, 'kategória', 'kategórie', 'kategórií')}${custom ? `, z toho ${custom} vlastné` : ''} · ${S.quick.length} ${plural(S.quick.length, 'tlačidlo', 'tlačidlá', 'tlačidiel')} na vrchu`, `<button class="btn small-btn f" data-act="org-open" data-group="main">${I('pencil')}Upraviť</button>`)}
-    </div>
-    <div class="set-group"><h3>Playlist</h3>
+  switch (id) {
+    case 'playlist': return `
       ${playlistRows()}
-      ${setRow('Posun času programu', 'Ak program nesedí s vysielaním (napríklad po zmene letného a zimného času), posuň ho o hodinu', seg('epgShift', [['-2', '−2 h'], ['-1', '−1 h'], ['0', 'Bez posunu'], ['1', '+1 h'], ['2', '+2 h']]))}
-      ${setRow('Preniesť na iné zariadenie', 'Poradie kanálov, kategórie a obľúbené – aj playlisty – cez QR kód v domácej sieti', `<button class="btn small-btn f" data-act="xfer" data-group="main">${I('split')}Preniesť</button>`)}
-    </div>
-    <div class="set-group"><h3>Kanály</h3>
+      ${setRow('Preniesť na iné zariadenie', 'Poradie kanálov, kategórie a obľúbené – aj playlisty – cez QR kód v domácej sieti', `<button class="btn small-btn f" data-act="xfer" data-group="main">${I('split')}Preniesť</button>`)}`;
+    case 'look': return `
+      ${setRow('Štýl', LOOK_NOTE[S.set.look], seg('look', LOOKS))}
       ${CH.length ? `<div class="preview">${(S.order.slice(0, 4).map(id => byId[id]).filter(Boolean)).map(c => cardStatic(c)).join('')}</div>` : ''}
       ${setRow('Veľkosť kanálov', '', seg('tile', [['s', 'Malé'], ['m', 'Stredné'], ['l', 'Veľké']]))}
       ${setRow('Zaoblenie rohov', '', seg('round', [['soft', 'Jemné'], ['med', 'Stredné'], ['strong', 'Výrazné']]))}
       ${setRow('Pozadie kanálov', 'Skutočné logá z playlistu bývajú priehľadné PNG', seg('tilebg', [['tint', 'Farba kanála'], ['dark', 'Tmavé'], ['light', 'Svetlé']]))}
-      ${setRow('Jazyk appky', 'Language', choiceBtn('ui', UI_LANGS))}
-      ${setRow('Veľkosť písma', 'Celá appka vrátane ovládania prehrávača', seg('fsize', [['s', 'Menšie'], ['m', 'Normálne'], ['l', 'Väčšie'], ['xl', 'Najväčšie']]))}
-      ${setRow('Popisy tlačidiel', 'Vypnuté: tlačidlá len s ikonami (Pozerať, akcie v prehrávači, spodné menu na mobile). V nastaveniach a oknách ostávajú popisy vždy.', toggleBtn('labels', 'Popisy tlačidiel'))}
       ${setRow('Farba zvýraznenia', 'Rámik okolo vybranej položky', `<div class="swatches">${sw}</div>`)}
       ${setRow('Relácia pod kanálom', 'Názov a priebeh toho, čo práve beží', `<button class="toggle f ${S.set.caps === 'on' ? 'on' : ''}" data-act="set" data-k="caps" data-v="toggle" data-group="main" aria-label="Relácia pod kanálom"></button>`)}
-      ${setRow('Čísla kanálov v rohu', '', `<button class="toggle f ${S.set.nums === 'on' ? 'on' : ''}" data-act="set" data-k="nums" data-v="toggle" data-group="main" aria-label="Čísla kanálov"></button>`)}
-    </div>
-    <div class="set-group"><h3>Prehrávač</h3>
-      ${setRow('Jazyk zvuku', S.set.lang === 'auto' ? `Ak ho kanál vysiela, inak zvuk podľa vysielania. Jazyk zariadenia: ${autoNote()}` : 'Ak ho kanál vysiela, inak zvuk podľa vysielania', choiceBtn('lang', AUDIO_PREF))}
-      ${setRow('Titulky', S.set.subs === 'auto' ? `Zapnú sa, keď zvuk nie je v jazyku zariadenia (${autoNote()}) a kanál ich má` : 'Ak ich kanál vysiela', choiceBtn('subs', SUBS_PREF))}
+      ${setRow('Čísla kanálov v rohu', '', `<button class="toggle f ${S.set.nums === 'on' ? 'on' : ''}" data-act="set" data-k="nums" data-v="toggle" data-group="main" aria-label="Čísla kanálov"></button>`)}`;
+    case 'home': return `
+      ${setRow('Sekcie, kategórie a poradie kanálov', `${S.sections.length - 2} ${plural(S.sections.length - 2, 'kategória', 'kategórie', 'kategórií')}${custom ? `, z toho ${custom} vlastné` : ''} · ${S.quick.length} ${plural(S.quick.length, 'tlačidlo', 'tlačidlá', 'tlačidiel')} na vrchu`, `<button class="btn small-btn f" data-act="org-open" data-group="main">${I('pencil')}Upraviť</button>`)}
+      ${setRow('Riadkov v sekciách', 'Naposledy pozerané je vždy jeden riadok', seg('secRows', [['1', '1'], ['2', '2'], ['3', '3']]))}`;
+    case 'play': return `
       ${setRow('Vyrovnávacia pamäť (buffer)', 'Ak sa obraz seká alebo zastavuje, zvoľ väčší. Kanál sa potom spúšťa o pár sekúnd dlhšie a živé vysielanie ide s malým oneskorením.', seg('buf', [['low', 'Malá'], ['auto', 'Normálna'], ['big', 'Veľká'], ['max', 'Najväčšia']]))}
-      ${setRow('Skryť ovládanie po', '', seg('hide', [['3', '3 s'], ['5', '5 s'], ['8', '8 s']]))}
+      ${setRow('Pretáčanie živého vysielania', 'Appka si ukladá posledné minúty kanála, aby sa dal pretočiť a pozastaviť aj bez archívu. Zapisuje pri tom do dočasnej pamäte. Na starom zariadení s malým úložiskom to radšej vypni.', seg('keep', [['0', 'Vypnuté'], ['15', '15 min'], ['30', '30 min'], ['60', '1 h']]))}
+      ${setRow('Záložný zdroj', 'Keď kanál nejde, appka sama skúsi rovnaký z iného tvojho playlistu', toggleBtn('backup', 'Záložný zdroj'))}
       ${setRow('Po spustení pokračovať', 'Appka hneď pustí naposledy pozeraný kanál, ako set-top box', toggleBtn('resume', 'Po spustení pokračovať'))}
+      ${setRow('Späť zmenší do okienka', 'Tlačidlo Späť v prehrávači kanál nezavrie, ale nechá ho hrať v malom okienku. Zavrieš ho tlačidlom Stop alebo opakovaným Späť.', toggleBtn('backMini', 'Späť zmenší do okienka'))}
+      ${setRow('Skryť ovládanie po', '', seg('hide', [['3', '3 s'], ['5', '5 s'], ['8', '8 s']]))}
       ${Native && nativeInfo && nativeInfo.pip ? setRow('Okno nad aplikáciami', 'Keď počas pozerania odídeš z appky (tlačidlo Domov), kanál hrá ďalej v malom okne nad ostatnými aplikáciami', `<button class="toggle f ${S.set.pipAuto !== 'off' ? 'on' : ''}" data-act="set" data-k="pipAuto" data-v="toggle" data-group="main" aria-label="Okno nad aplikáciami"></button>`) : ''}
       ${Native && IS_TV ? setRow('Obnovovacia frekvencia podľa vysielania', 'TV sa prepne na 50 Hz pri európskom vysielaní, aby sa obraz pri pohybe netrhal (ako v Kodi). Ak TV pri prepnutí na chvíľu zčernie, je to normálne.', `<button class="toggle f ${S.set.afr !== 'off' ? 'on' : ''}" data-act="set" data-k="afr" data-v="toggle" data-group="main" aria-label="Obnovovacia frekvencia"></button>`) : ''}
-      ${!IS_TV && (Native || matchMedia('(pointer: coarse)').matches) ? setRow('Vibrácia pri dotyku', 'Jemná odozva pri dvojitom ťuknutí, prepnutí kanála a podržaní', `<button class="toggle f ${S.set.haptic !== 'off' ? 'on' : ''}" data-act="set" data-k="haptic" data-v="toggle" data-group="main" aria-label="Vibrácia"></button>`) : ''}
       ${IS_TV ? '' : setRow('Prepínanie kanálov potiahnutím', 'Na dotykovej obrazovke potiahnutie prstom hore alebo dole po obraze prepne na ďalší alebo predchádzajúci kanál', `<button class="toggle f ${S.set.swipe !== 'off' ? 'on' : ''}" data-act="set" data-k="swipe" data-v="toggle" data-group="main" aria-label="Prepínanie kanálov potiahnutím"></button>`)}
-      ${setRow('Späť zmenší do okienka', 'Tlačidlo Späť v prehrávači kanál nezavrie, ale nechá ho hrať v malom okienku. Zavrieš ho tlačidlom Stop alebo opakovaným Späť.', toggleBtn('backMini', 'Späť zmenší do okienka'))}
-    </div>
-    <div class="set-group"><h3>Rodičovský zámok</h3><div id="lockRows">${lockRows()}</div></div>
-    <div class="set-group"><h3>Ostatné</h3>
+      ${!IS_TV && (Native || matchMedia('(pointer: coarse)').matches) ? setRow('Vibrácia pri dotyku', 'Jemná odozva pri dvojitom ťuknutí, prepnutí kanála a podržaní', `<button class="toggle f ${S.set.haptic !== 'off' ? 'on' : ''}" data-act="set" data-k="haptic" data-v="toggle" data-group="main" aria-label="Vibrácia"></button>`) : ''}`;
+    case 'audio': return `
+      ${setRow('Jazyk zvuku', S.set.lang === 'auto' ? `Ak ho kanál vysiela, inak zvuk podľa vysielania. Jazyk zariadenia: ${autoNote()}` : 'Ak ho kanál vysiela, inak zvuk podľa vysielania', choiceBtn('lang', AUDIO_PREF))}
+      ${setRow('Titulky', S.set.subs === 'auto' ? `Zapnú sa, keď zvuk nie je v jazyku zariadenia (${autoNote()}) a kanál ich má` : 'Ak ich kanál vysiela', choiceBtn('subs', SUBS_PREF))}`;
+    case 'lang': return `
+      ${setRow('Jazyk appky', 'Language', choiceBtn('ui', UI_LANGS))}
+      ${setRow('Veľkosť písma', 'Celá appka vrátane ovládania prehrávača', seg('fsize', [['s', 'Menšie'], ['m', 'Normálne'], ['l', 'Väčšie'], ['xl', 'Najväčšie']]))}
+      ${setRow('Popisy tlačidiel', 'Vypnuté: tlačidlá len s ikonami (Pozerať, akcie v prehrávači, spodné menu na mobile). V nastaveniach a oknách ostávajú popisy vždy.', toggleBtn('labels', 'Popisy tlačidiel'))}`;
+    case 'lock': return `
+      <div id="lockRows">${lockRows()}</div>`;
+    case 'help': return `
+      ${setRow('Posun času programu', 'Ak program nesedí s vysielaním (napríklad po zmene letného a zimného času), posuň ho o hodinu', seg('epgShift', [['-2', '−2 h'], ['-1', '−1 h'], ['0', 'Bez posunu'], ['1', '+1 h'], ['2', '+2 h']]))}
+      ${setRow('Sprievodca appkou', 'Prehliadka všetkých funkcií', `<button class="btn small-btn f" data-act="tour" data-group="main">Spustiť</button>`)}
+      ${setRow('Ovládanie', 'Klávesy, diaľkový ovládač a gestá', `<button class="btn small-btn f" data-act="help" data-group="main">Zobraziť</button>`)}
       ${Native && !IS_TV ? setRow('Ohodnotiť appku', 'V Google Play. Pomôže to ďalším ľuďom appku nájsť.', `<button class="btn small-btn f" data-act="rate" data-group="main">Ohodnotiť</button>`) : ''}
-    ${setRow('Sprievodca appkou', 'Prehliadka všetkých funkcií', `<button class="btn small-btn f" data-act="tour" data-group="main">Spustiť</button>`)}
-    ${setRow('Ovládanie', 'Klávesy, diaľkový ovládač a gestá', `<button class="btn small-btn f" data-act="help" data-group="main">Zobraziť</button>`)}
-      ${setRow('Obnoviť pôvodný stav', 'Vráti nastavenia, sekcie, obľúbené a históriu do pôvodného stavu. Playlisty ostanú.', `<button class="btn small-btn f" data-act="reset" data-group="main">Obnoviť</button>`)}
-    </div>`;
+      ${setRow('Obnoviť pôvodný stav', 'Vráti nastavenia, sekcie, obľúbené a históriu do pôvodného stavu. Playlisty ostanú.', `<button class="btn small-btn f" data-act="reset" data-group="main">Obnoviť</button>`)}`;
+  }
+  return '';
 }
 // A setting with many values (languages): the button shows the current one and opens a list.
 const choiceBtn = (k, list) => `<button class="btn small-btn f choice" data-act="choice" data-k="${k}" data-group="main">${esc(langName(list, S.set[k]))}</button>`;
@@ -911,7 +1072,9 @@ function setSetting(k, v, el) {
   }
   if (k === 'afr') nativeOpts.afr = !!(Native && IS_TV && v !== 'off');
   if (k === 'buf') { nativeOpts.buf = engineOpts.buf = v; if (engine.src) engine.retry(); }   // the playing channel restarts with the new buffer
-  if (k === 'look') toast(v === 'glass' ? 'Liquid glass zapnutý' : v === 'simple' ? 'Jednoduchý vzhľad' : 'Klasický vzhľad');
+  if (k === 'keep') { engineOpts.keep = nativeOpts.keep = +v; if (engine.src && engine.src.live) engine.retry(); }
+  if (k === 'look') { $('#hero').innerHTML = ''; $('#hero').dataset.stch = ''; if (S.screen === 'settings') { const el = nav.cur; renderSettings(); if (el && !el.isConnected) { nav.cur = null; setFocus(twin(el), { noScroll: true }); } } }
+  if (k === 'look') toast(v === 'glass' ? 'Liquid glass zapnutý' : v === 'simple' ? 'Jednoduchý vzhľad' : v === 'stage' ? 'Javisko zapnuté' : v === 'zap' ? 'Živý obraz' : 'Klasický vzhľad');
   if (k === 'epgShift') { epgCache.clear(); toast(v === '0' ? 'Program bez posunu' : `Program posunutý o ${v > 0 ? '+' : '−'}${Math.abs(v)} h`); }
 }
 
@@ -995,7 +1158,7 @@ async function importNow(src, opts) {
     await saveLib(L);
     useLibrary(L, guideChanged ? null : EPG_RAW);
     nav.mem = {};
-    setLibStatus(`Načítaných ${countTxt(CH.length)}${res.vodCount ? `. ${res.vodCount} filmov a seriálov (VOD) zatiaľ preskakujem` : ''}.`);
+    setLibStatus(`Načítaných ${countTxt(CH.length)}${res.vodCount && !xtreamLogin(src.m3u) ? `. ${res.vodCount} filmov a seriálov (VOD) zatiaľ preskakujem` : ''}.`);
     rerender();
     if (!opts.silent) toast(old ? `Playlist obnovený: ${countTxt(res.channels.length)}` : `Playlist pridaný: ${countTxt(res.channels.length)}`);
     ok = true;
@@ -1018,12 +1181,12 @@ async function removeSource(id) {
   if (!LIB) return;
   const L = { ...LIB, sources: LIB.sources.filter(s => s.id !== id), parts: { ...LIB.parts } };
   delete L.parts[id];
-  if (!L.sources.length) { await library.clearLibrary(); useEmpty(); setLibStatus(''); nav.mem = {}; go('settings'); toast('Playlist odstránený'); return; }
+  if (!L.sources.length) { await library.clearLibrary(); useEmpty(); setLibStatus(''); nav.mem = {}; S.setPage = 'playlist'; go('settings'); toast('Playlist odstránený'); return; }
   mergeLib(L);
   await saveLib(L);
   useLibrary(L, EPG_RAW);
   nav.mem = {};
-  go('settings');
+  S.setPage = 'playlist'; go('settings');
   toast('Playlist odstránený');
 }
 let epgRun = null, epgAgain = false;
@@ -1131,7 +1294,7 @@ function lazyMore(box, n = 120) {
   L.i += n;
   return true;
 }
-const lazyBoxes = () => [$('#chGrid'), $('#catGrid'), $('#chPanel .plist'), $('#dialog .pick-list'), $('#orgList')];
+const lazyBoxes = () => [$('#zList'), $('#vodGrid'), $('#chGrid'), $('#catGrid'), $('#chPanel .plist'), $('#dialog .pick-list'), $('#orgList')];
 function lazyNear(sc, box) { if (sc.scrollTop + sc.clientHeight > sc.scrollHeight - 900) lazyMore(box); }
 
 /* ---------- Organizer ---------- */
@@ -1365,10 +1528,11 @@ const P = { open: false, ch: null, last: null, offset: 0, paused: false, osd: fa
 // the other only runs while two pictures are on.
 // In the Android app ExoPlayer does the playing (hardware decoding, AC-3, HEVC, MPEG-TS natively).
 const mkEngine = (el, me) => new (Native ? NativeEngine : Engine)(el, {
-  onState: (s, i) => { if (me() === engine) engineState(s, i); else paneLabels(); },
+  onState: (s, i) => { if (s === 'error' && useBackup(me())) return; if (me() === engine) engineState(s, i); else paneLabels(); },
   onTracks: () => { if (me() !== engine) return; applyPrefs(); if (P.panel === 'audio') refreshSheet(); if (P.osd) renderOSD(); },
-  onKind: k => { const id = me() === engine ? P.ch : M.ch; if (id) P.kinds[id] = k; },
+  onKind: k => { const id = me().via0 || (me() === engine ? P.ch : M.ch); if (id) P.kinds[id] = k; },
   onReconnect: () => { if (me() === engine && P.mode === 'live') P.base = null; },
+  onEnded: () => { if (me() === engine && P.vod) vodEnded(); },
   onMuted: () => { if (me() === engine) toast('Prehliadač spustil video bez zvuku. Zvuk zapneš kliknutím do obrazu.'); },
 });
 const E1 = mkEngine($('#vid'), () => E1), E2 = mkEngine($('#vid2'), () => E2);
@@ -1378,6 +1542,8 @@ const maxOffset = () => { const ch = byId[P.ch]; return ch && ch.catchup ? ch.ca
 const isLive = () => P.offset < 3 && !P.paused && P.mode === 'live';
 function openOrTune(id, offset = 0) {
   if (!P.open) return openPlayer(id, offset);
+  // The channel that already plays in the small picture only grows, it does not start again.
+  if (P.mini && P.ch === id && !offset && P.mode === 'live' && !P.error) return exitMini();
   if (P.mini) exitMini();
   tune(id, offset);
 }
@@ -1405,6 +1571,7 @@ function maybeAskReview() {
 }
 function closePlayer() {
   maybeAskReview();
+  endVod();
   if (M.on) endMulti();
   if (engine === E2) { engine.close(); E2.v.classList.remove('active'); engine = E1; E1.v.classList.add('active'); player.classList.remove('solo2'); applyVolume(); }
   if (P.mini) { P.mini = false; P.appFocus = null; setMiniUI(false); if (nav.cur && $('#miniBar').contains(nav.cur)) clearFocus(); }
@@ -1426,6 +1593,7 @@ function setMiniUI(on) {
   player.classList.toggle('mini', on);
   $('#miniBar').hidden = !on;
   if (on) $('#miniNative').hidden = !(document.pictureInPictureEnabled && P.real);
+  syncDock();
 }
 function enterMini() {
   if (!P.open || P.mini) return;
@@ -1440,7 +1608,7 @@ function enterMini() {
   freshen();
   if (S.screen === 'home') renderHome(back);
   const t = twin(back); setFocus(t && visible(t) ? t : pickDefault());
-  toast(IS_TV ? 'Malé okienko · späť na celú obrazovku červeným tlačidlom' : 'Malé okienko · späť kliknutím alebo klávesom P');
+  if (!document.body.classList.contains('dock')) toast(IS_TV ? 'Malé okienko · späť na celú obrazovku červeným tlačidlom' : 'Malé okienko · späť kliknutím alebo klávesom P');
 }
 function exitMini() {
   if (!P.mini) return;
@@ -1451,15 +1619,58 @@ function exitMini() {
   if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
   showBanner();
 }
-function renderMini() { if (P.mini && byId[P.ch]) $('#miniName').textContent = byId[P.ch].name; }
+function renderMini() {
+  if (P.mini && byId[P.ch]) $('#miniName').textContent = byId[P.ch].name;
+  $$('.z-row.on').forEach(r => r.classList.remove('on'));
+  const r = P.open && $(`.z-row[data-ch="${CSS.escape(String(P.ch))}"]`); if (r) r.classList.add('on');
+  if (P.mini && zapOn() && S.screen === 'home' && byId[$('#hero').dataset.stch]) renderZapInfo(byId[$('#hero').dataset.stch]);
+}
 async function nativePip() {
   try { await engine.v.requestPictureInPicture(); } catch { toast('Prehliadač tu okno nad ostatnými aplikáciami nepovolil'); }
+}
+/* ---- Backup source: the same channel elsewhere (another playlist, or its SD/HD twin) ---- */
+const COUNTRY = /^[^\p{L}\d]*([a-z]{2,3})[^\p{L}\d]*[:|\]\-–▎┃]+\s*/iu;
+const twinKey = c => (c._tk ||= (() => {
+  const m = COUNTRY.exec(c.name), rest = m ? c.name.slice(m[0].length) : c.name;
+  const k = nameKey(rest);
+  return { land: m ? m[1].toLowerCase() : '', name: k.length > 1 ? k : rest.toLowerCase().replace(/\b(f?hd|uhd|4k|sd|hevc)\b/g, '').replace(/\s+/g, ''), nums: (rest.replace(/\b(4k|h26[45])\b/ig, '').match(/\+?\d+/g) || []).join() };
+})());
+/** Other channels that carry the same programme, those from other playlists first. */
+function twinsOf(ch) {
+  const a = twinKey(ch);
+  return CH.filter(c => {
+    if (c === ch || !c.url || c.url === ch.url || isLocked(c.id)) return false;
+    const b = twinKey(c);
+    if (a.land && b.land && a.land !== b.land) return false;
+    return a.name === b.name || !!ch.tvgId && c.tvgId === ch.tvgId && a.nums === b.nums;
+  }).sort((x, y) => (x.src === ch.src) - (y.src === ch.src));
+}
+const BACK = new Map();   // channel → { via, at }: what replaced it lately, so the next visit does not wait again
+/** Opens a live channel in an engine, from its own source or from the backup that worked a moment ago. */
+function openLive(eng, ch) {
+  const b = BACK.get(ch.id), via = S.set.backup === 'on' && b && Date.now() - b.at < 15 * 60e3 && byId[b.via] && !isLocked(b.via) ? byId[b.via] : ch;
+  eng.live0 = ch.id; eng.via0 = via.id; eng.tried = new Set([via.id]);
+  eng.open(srcFor(via, { live: true, kind: P.kinds[via.id], tries: S.set.backup === 'on' && twinsOf(ch).length ? 1 : 0 }));
+}
+/** The channel in this engine cannot be played: go on with the next source. False when there is none. */
+function useBackup(eng) {
+  const ch = eng.src && eng.src.live && byId[eng.live0];
+  if (!ch || S.set.backup !== 'on' || !P.open) return false;
+  const all = [ch, ...twinsOf(ch)], next = all.find(c => !eng.tried.has(c.id));
+  if (!next) { BACK.delete(ch.id); return false; }
+  eng.tried.add(next.id); eng.via0 = next.id;
+  if (next === ch) BACK.delete(ch.id); else BACK.set(ch.id, { via: next.id, at: Date.now() });
+  if (eng === engine) { P.base = null; P.offset = 0; P.prefApplied = false; }
+  const from = LIB && LIB.sources.length > 1 && LIB.sources.find(s => s.id === next.src);
+  toast(from ? `${ch.name} nejde, skúšam záložný zdroj: ${from.name}` : `${ch.name} nejde, skúšam záložný zdroj: ${next.name}`);
+  setTimeout(() => { if (eng.live0 === ch.id && eng.via0 === next.id) eng.open(srcFor(next, { live: true, kind: P.kinds[next.id], tries: eng.tried.size < all.length ? 1 : 0 })); }, 0);
+  return true;
 }
 const srcFor = (ch, extra) => ({ url: ch.url, ua: ch.ua || '', ref: ch.ref || '', ...extra });
 function startLive(ch) {
   P.rec = null;
   P.mode = 'live'; P.offset = 0; P.base = null; P.paused = false; P.prefApplied = false;
-  engine.open(srcFor(ch, { live: true, kind: P.kinds[ch.id] }));
+  openLive(engine, ch);
 }
 function startArchive(ch, atMs) {
   const now = Date.now();
@@ -1467,12 +1678,13 @@ function startArchive(ch, atMs) {
   if (!url) { toast('Pre tento kanál sa archív nedá spustiť.'); return false; }
   P.rec = null;
   P.mode = 'archive'; P.archStart = atMs; P.offset = (now - atMs) / 1000; P.paused = false; P.prefApplied = false;
+  engine.live0 = engine.via0 = '';
   engine.open(srcFor(ch, { url, live: false }));
   return true;
 }
 function tune(id, offset = 0) {
   if (isLocked(id)) return askPin(() => { UNLOCKED = true; tune(id, offset); });
-  if (P.ch && P.ch !== id) P.last = P.ch;
+  if (P.vod) endVod(); else if (P.ch && P.ch !== id && P.ch !== 'vod') P.last = P.ch;
   const ch = byId[id];
   P.ch = id; P.paused = false; P.real = !!ch.url;
   const asp = store.get('aspect:' + S.libKey, {})[id] || 'fit';
@@ -1494,6 +1706,7 @@ function tune(id, offset = 0) {
   if (!P.osd && !P.panel && !P.mini) showBanner();
 }
 function step(d) {
+  if (P.vod) { const n = nextEp(d); if (n) playVod(P.vod.T, n, null); return; }
   const o = S.order, i = o.indexOf(P.ch);
   // Zapping skips locked channels; they open only when picked directly (with the PIN).
   let j = i;
@@ -1508,6 +1721,7 @@ function togglePause() {
   player.classList.toggle('paused', P.paused);
   renderOSD();
   if (P.osd) armHide();
+  if (P.vod) { if (P.paused) saveVod(); return; }
   toast(P.paused ? 'Pozastavené · vysielanie sa ukladá do časového posunu' : (isLive() ? 'Naživo' : `Pokračuje s posunom −${durTxt(P.offset)}`));
 }
 /** Real streams: move within the local buffer when possible, otherwise switch to the provider's archive. */
@@ -1517,6 +1731,8 @@ function seekReal(delta) {
   if (P.mode === 'live') {
     if (delta > 0 || engine.canBack(-delta)) { engine.seekBy(delta); return; }
     if (hasArchive(ch, now - target * 1000) && startArchive(ch, now - target * 1000)) return;
+    const kept = engine.avail();
+    if (kept != null) { engine.seekBy(-(kept - (engine.behind() || 0) - 1)); toast(`Ďalej dozadu to nejde. Uložených je posledných ${Math.max(1, Math.round(kept / 60))} min.`); return; }
     engine.seekBy(delta);
     toast(ch.catchup ? 'Ďalej dozadu archív nesiaha.' : 'Tento kanál nemá archív. Dozadu sa dá len v rámci vyrovnávacej pamäte.');
     return;
@@ -1528,7 +1744,8 @@ function seekReal(delta) {
   if (hasArchive(ch, now - target * 1000)) startArchive(ch, now - target * 1000);
 }
 function seek(delta) {
-  if (P.real) seekReal(delta);
+  if (P.vod) seekVod(delta);
+  else if (P.real) seekReal(delta);
   else {
     P.offset = Math.max(0, Math.min(maxOffset(), P.offset - delta));
     if (P.offset < 3 && !P.paused) P.offset = 0;
@@ -1539,24 +1756,33 @@ function seek(delta) {
   armHide();
 }
 function toLive() {
+  if (P.vod) return;
   P.paused = false; player.classList.remove('paused');
   if (P.real) startLive(byId[P.ch]); else P.offset = 0;
   renderOSD(); toast('Naživo');
 }
 function restartProg() {
+  if (P.vod) { vodTo(0); renderOSD(); return; }
   const ch = byId[P.ch], now = Date.now(), p = progAt(P.ch, now - P.offset * 1000);
   if (p.none) { toast('Program tohto kanála nie je známy.'); return; }
   if (!P.real) { P.offset = (now - p.start) / 1000; renderOSD(); toast(`Od začiatku: ${p.title}`); return; }
   if (hasArchive(ch, p.start) && startArchive(ch, p.start)) { toast(`Od začiatku: ${p.title}`); return; }
+  if (engine.avail() != null) {
+    const want = (now - p.start) / 1000 + (P.base || 0), kept = engine.avail() - 1;
+    engine.seekBy(-(Math.min(want, kept) - (engine.behind() || 0)));
+    toast(want <= kept ? `Od začiatku: ${p.title}` : 'Tento kanál nemá archív. Posúvam na najstaršie, čo je uložené.');
+    return;
+  }
   engine.seekBy(-(engine.v.currentTime - engine.earliest()));
   toast('Tento kanál nemá archív. Posúvam na začiatok vyrovnávacej pamäte.');
 }
 /** Keep P.offset (seconds behind real time) in sync with what the video element actually shows. */
 function syncOffset() {
-  if (!P.real) return;
+  if (!P.real || P.vod) return;
   if (P.mode === 'live') {
     const b = engine.behind();
-    if (b == null || engine.state === 'loading' || engine.state === 'reconnecting') return;
+    if (b == null) return;
+    if (engine.state === 'loading' || engine.state === 'reconnecting') { if (engine.avail() != null && P.base != null) P.offset = Math.max(0, b - P.base); return; }
     if (P.base == null) { if (engine.state === 'playing') P.base = b; return; }
     if (b < P.base) P.base = b;
     P.offset = Math.max(0, b - P.base);
@@ -1586,7 +1812,7 @@ function engineState(state, info) {
   clearTimeout(statusT);
   if (state === 'playing' || state === 'idle') { hideStatus(); if (P.osd) renderOSD(); return; }
   if (state === 'loading' || state === 'buffering') {
-    statusT = setTimeout(() => showStatus('spin', state === 'loading' ? 'Načítavam kanál…' : ''), state === 'loading' ? 350 : 800);
+    statusT = setTimeout(() => showStatus('spin', state === 'loading' ? (P.vod ? 'Načítavam film…' : 'Načítavam kanál…') : ''), state === 'loading' ? 350 : 800);
     return;
   }
   if (state === 'reconnecting') {
@@ -1595,8 +1821,8 @@ function engineState(state, info) {
     return;
   }
   if (state === 'error') {
-    showStatus('error', 'Kanál sa nedá prehrať', errorText(info));
-    if (info.type === 'codec') describeCodecs();
+    showStatus('error', P.vod ? 'Film sa nedá prehrať' : 'Kanál sa nedá prehrať', P.vod && info.type !== 'codec' ? 'Server poskytovateľa ho neposlal. Ak predplatné dovoľuje len jedno pripojenie, vypni ostatné zariadenia a skús znova.' : errorText(info));
+    if (info.type === 'codec' && !P.vod) describeCodecs();
   }
 }
 /** After a codec failure, ask ffprobe what the stream contains and say it in plain words. */
@@ -1651,6 +1877,8 @@ function trackSummary() {
 }
 
 function renderOSD() {
+  if (P.vod) { player.classList.toggle('paused', P.paused); renderVodOSD(); return; }
+  $('#oName').removeAttribute('data-notr'); $('#oTitle').removeAttribute('data-notr'); $('#ppHead').dataset.vod = ''; $('#cEps').hidden = $('#cNextEp').hidden = true;
   const ch = byId[P.ch]; if (!ch) return;
   player.classList.toggle('paused', P.paused);
   const now = Date.now(), pos = now - P.offset * 1000;
@@ -1703,6 +1931,7 @@ function hideOSD() {
 }
 function armHide() { clearTimeout(P.hideT); if (P.paused || P.panel) return; P.hideT = setTimeout(hideOSD, (+S.set.hide || 5) * 1000); }
 function showBanner() {
+  if (P.vod) return;
   const ch = byId[P.ch], now = Date.now(), pos = now - P.offset * 1000, p = progAt(ch.id, pos), nx = progNext(ch.id, p);
   $('#bNum').textContent = ch.n;
   $('#bTile').innerHTML = tileStatic(ch, 'mini');
@@ -1730,12 +1959,13 @@ function openPanel(name) {
   hideOSD(); hideBanner();
   P.panel = name;
   addPanelX();
+  if (P.vod && (name === 'list' || name === 'prog')) name = P.panel = P.vod.ep ? 'eps' : 'audio';
   if (name === 'list') {
     renderList(); sheet.classList.remove('on'); chPanel.classList.add('on');
     const cur = $(`#chPanel [data-ch="${P.ch}"]`); setFocus(cur, { noScroll: true }); centerIn(cur);
   } else {
     renderSheet(name); chPanel.classList.remove('on'); sheet.classList.add('on');
-    const f = $('#sheet .opt.on') || $('#sheet .pr.now') || $('#sheet .f'); setFocus(f, { noScroll: true }); centerIn(f);
+    const f = $('#sheet .opt.on') || $('#sheet .v-epi.cur') || $('#sheet .pr.now') || $('#sheet .f'); setFocus(f, { noScroll: true }); centerIn(f);
   }
 }
 // Touch screens get a close button in every panel (there is no Back key to press).
@@ -1816,6 +2046,254 @@ function refreshSheet() {
   const pl = $('.plist', sheet); if (pl) pl.scrollTop = top;
   if (f) { nav.cur = null; setFocus(twin(f) || $('#sheet .f'), { noScroll: true }); }
 }
+/* ---------- Films and series (Xtream accounts) ---------- */
+// The lists (often tens of thousands of titles) are downloaded when the screen is opened first and kept for a day;
+// details are asked for one title at a time. Everything about what was watched stays on this device.
+let VOD = null, vodBusy = false, vodErr = '';
+const VS = { kind: 'movie', cat: 'all', sort: store.get('vodSort', 'new'), title: null, season: 0 };
+const vodAccounts = () => (LIB ? LIB.sources.map(s => ({ id: s.id, x: xtreamLogin(s.m3u), ua: s.ua || '' })).filter(a => a.x) : []);
+const vodSig = () => vodAccounts().map(a => a.id + a.x.base + a.x.user).join('|');
+const vodKey = (kind, v) => `${v.s}:${kind}:${v.i}`;
+const ADULT = /adult|xxx|18\s*\+|\+\s*18|porn|erot/i;
+const vodHidden = name => ADULT.test(name) && !!pinHash() && !UNLOCKED;
+const vodSeen = () => store.get('vodSeen', {});      // key → { t: seconds, d: length, at, kind, ...what the card needs }
+const vodFavs = () => store.get('vodFavs', []);
+function syncVodNav() { $('#navVod').hidden = !vodAccounts().length || !!VOD && VOD.sig === vodSig() && !VOD.movie.items.length && !VOD.series.items.length; }
+async function loadVod(force) {
+  const sig = vodSig();
+  if (vodBusy || !sig) return;
+  vodBusy = true; vodErr = '';
+  try {
+    if (!VOD || VOD.sig !== sig) { const v = await library.getVod(); if (v && v.sig === sig) VOD = v; else VOD = null; }
+    if (S.screen === 'vod') renderVod(true);
+    if (force || !VOD || Date.now() - VOD.at > 24 * 3600e3) VOD = await library.loadVod(vodAccounts(), sig, p => { const el = $('#vodWait'); if (el) el.textContent = `Načítavam filmy a seriály… ${p.items}`; });
+  } catch (e) { vodErr = e.message; }
+  vodBusy = false; syncVodNav();
+  if (S.screen === 'vod' && !(P.open && !P.mini)) renderVod(true); else if (S.screen === 'vod') stale = true;
+}
+const poster = (v, cls = '') => `<span class="poster ${cls}" data-t="${esc((v.n || '?').slice(0, 40))}">${v.p ? `<img src="${esc(imgUrl(v.p))}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
+const vodCard = (kind, v, seen) => `<button class="vcard f" data-act="v-open" data-id="${esc(vodKey(kind, v))}" data-group="main" aria-label="${esc(v.n)}">${poster(v)}${seen && seen.d ? `<span class="pbar"><i style="width:${Math.min(100, seen.t / seen.d * 100)}%"></i></span>` : ''}<span class="cap" data-notr><b>${esc(v.n)}</b><small>${[seen && seen.ep, v.y, v.r > 0 ? '★ ' + v.r : ''].filter(Boolean).map(esc).join(' · ')}</small></span></button>`;
+document.addEventListener('error', e => { const i = e.target; if (i.tagName === 'IMG' && i.parentElement && i.parentElement.classList.contains('poster')) i.remove(); }, true);
+function vodFind(key) {
+  const [s, kind, ...i] = key.split(':'), id = i.join(':'), v = VOD && VOD[kind] && VOD[kind].items.find(x => x.s === s && String(x.i) === id);
+  const m = v || vodSeen()[key] || vodFavs().find(x => x.key === key);
+  return m && vodAccounts().some(a => a.id === s) ? { key, kind, v: { i: id, s, n: m.n, p: m.p, r: m.r, y: m.y, e: m.e, c: m.c } } : null;
+}
+function vodGrid(box) {
+  const w = box.clientWidth || innerWidth - 32, g = 16, want = Math.max(w < 560 ? 100 : 130, Math.min(210, w * 0.115));
+  const n = Math.max(3, Math.floor((w + g) / (want + g)));
+  box.style.setProperty('--vcols', n);
+}
+/** What is being watched, the newest first; a watched one stays only while a series has a next episode. */
+const vodGoing = kind => Object.entries(vodSeen()).filter(([k, v]) => v.kind === kind && !v.done && vodAccounts().some(a => k.startsWith(a.id + ':'))).sort((a, b) => b[1].at - a[1].at).slice(0, 20);
+function renderVod(keep) {
+  const from = nav.cur && nav.cur.closest('#s-vod') ? nav.cur : null, box = $('#vodGrid');
+  const K = VOD && VOD[VS.kind], locked = LOCK.vod && !!pinHash() && !UNLOCKED;
+  $('#vodKinds').innerHTML = [['movie', 'Filmy'], ['series', 'Seriály']].map(([v, l]) => `<button class="chip f ${VS.kind === v ? 'on' : ''}" data-act="v-kind" data-v="${v}" data-group="main">${l}</button>`).join('')
+    + `<button class="chip f v-sort" data-act="v-sort" data-group="main">${{ new: 'Najnovšie', az: 'Podľa abecedy', top: 'Podľa hodnotenia' }[VS.sort]}</button><button class="chip f icon" data-act="v-reload" data-group="main" aria-label="Obnoviť">${I('hist')}</button>`;
+  if (locked || !K || !K.items.length) {
+    $('#vodCats').innerHTML = ''; $('#vodGo').innerHTML = ''; $('#vodCount').textContent = '';
+    box.innerHTML = locked ? `<div class="empty"><p>Filmy a seriály sú zamknuté rodičovským zámkom.</p><button class="btn primary f" data-act="v-unlock" data-group="main">${I('unlock')}Odomknúť</button></div>`
+      : vodBusy ? `<p class="empty"><span class="spin"></span> <span id="vodWait">Načítavam filmy a seriály…</span></p>`
+      : vodErr ? `<div class="empty"><p>${esc(vodErr)}</p><button class="btn primary f" data-act="v-reload" data-group="main">Skúsiť znova</button></div>` : `<p class="empty">${VS.kind === 'movie' ? 'V tomto účte nie sú žiadne filmy.' : 'V tomto účte nie sú žiadne seriály.'}</p>`;
+    LAZY.delete(box);
+  } else {
+    const favs = vodFavs().filter(f => f.kind === VS.kind);
+    if (VS.cat === 'fav' ? !favs.length : VS.cat !== 'all' && !K.cats[+VS.cat]) VS.cat = 'all';
+    const has = new Set(K.items.map(v => v.c));
+    $('#vodCats').innerHTML = [['all', 'Všetko'], ...(favs.length ? [['fav', 'Môj zoznam']] : [])].map(([v, l]) => `<button class="chip f ${VS.cat === v ? 'on' : ''}" data-act="v-cat" data-v="${v}" data-group="main">${l}</button>`).join('')
+      + K.cats.map((n, i) => (has.has(i) && !vodHidden(n) ? `<button class="chip f ${VS.cat === String(i) ? 'on' : ''}" data-act="v-cat" data-v="${i}" data-group="main" data-notr>${esc(n)}</button>` : '')).join('');
+    const going = VS.cat === 'all' ? vodGoing(VS.kind) : [];
+    $('#vodGo').innerHTML = going.length ? `<div class="sec-head"><h3>Pokračovať v pozeraní</h3></div><div class="hscroll vrow" data-secid="vgo">${going.map(([k, v]) => { const f = vodFind(k); return f ? vodCard(f.kind, f.v, v) : ''; }).join('')}</div>` : '';
+    const hide = new Set(K.cats.map((n, i) => (vodHidden(n) ? i : -1)));
+    let list = VS.cat === 'fav' ? favs.map(f => (vodFind(f.key) || {}).v).filter(Boolean) : K.items.filter(v => (VS.cat === 'all' ? !hide.has(v.c) || v.c < 0 : v.c === +VS.cat));
+    const col = new Intl.Collator(LOCALE, { numeric: true });
+    if (VS.sort === 'az') list = list.slice().sort((a, b) => col.compare(a.n, b.n)); else if (VS.sort === 'top') list = list.slice().sort((a, b) => b.r - a.r); else if (VS.cat !== 'fav') list = list.slice().sort((a, b) => b.a - a.a);
+    $('#vodCount').textContent = VS.kind === 'movie' ? `${list.length} ${plural(list.length, 'film', 'filmy', 'filmov')}` : `${list.length} ${plural(list.length, 'seriál', 'seriály', 'seriálov')}`;
+    vodGrid(box); vodGrid($('#vodGo'));
+    const seen = vodSeen();
+    lazyFill(box, list, v => vodCard(VS.kind, v, seen[vodKey(VS.kind, v)]), Math.max(80, keep && LAZY.get(box) ? LAZY.get(box).i : 0));
+  }
+  if (keep && from && !from.isConnected) { nav.cur = null; setFocus(twin(from) || $('#s-vod .chip'), { noScroll: true }); }
+}
+const vodInfo = new Map();
+async function openTitle(key) {
+  const T = vodFind(key); if (!T) return;
+  VS.title = { ...T, info: vodInfo.get(key) || null, err: '' };
+  if (S.screen !== 'title') VS.back = S.screen;
+  VS.season = 0; nav.mem['main:title'] = null;
+  go('title');
+  if (VS.title.info) return;
+  const a = vodAccounts().find(a => a.id === T.v.s), me = VS.title;
+  try {
+    const r = await library.xtream(a, T.kind === 'movie' ? 'get_vod_info' : 'get_series_info', T.kind === 'movie' ? { vod_id: T.v.i } : { series_id: T.v.i });
+    me.info = T.kind === 'movie' ? movieInfo(r) : seriesInfo(r);
+    vodInfo.set(key, me.info);
+  } catch (e) { me.err = e.message; me.info = { eps: [] }; }
+  if (VS.title === me && S.screen === 'title') {
+    const def = !nav.cur || nav.cur.closest('#s-title');
+    renderTitle(); if (def && modal.hidden && !(P.open && !P.mini)) { nav.cur = null; setFocus(pickDefault(), { noScroll: true }); }
+  }
+}
+const txt = v => (Array.isArray(v) ? v.filter(Boolean).join(', ') : v == null || typeof v === 'object' ? '' : String(v)).trim();
+const common = i => ({ plot: txt(i.plot || i.description || i.overview), cast: txt(i.cast || i.actors), dir: txt(i.director), genre: txt(i.genre), img: txt(i.movie_image || i.cover_big || i.cover), bg: txt(Array.isArray(i.backdrop_path) ? i.backdrop_path[0] : i.backdrop_path), y: (/\d{4}/.exec(txt(i.releasedate || i.releaseDate || i.release_date || i.year)) || [''])[0], r: +i.rating || 0 });
+const secs = i => +(i && i.duration_secs) || (txt(i && i.duration).split(':').length === 3 ? txt(i.duration).split(':').reduce((a, b) => a * 60 + +b, 0) : 0) || 0;
+function movieInfo(r) { const i = (r && r.info) || {}, m = (r && r.movie_data) || {}; return { ...common(i), d: secs(i), e: m.container_extension || '' }; }
+function seriesInfo(r) {
+  const groups = r && r.episodes ? (Array.isArray(r.episodes) ? r.episodes : Object.entries(r.episodes).map(([k, l]) => (Array.isArray(l) ? l : []).map(e => ({ season: +k, ...e })))) : [];
+  const eps = groups.flat().filter(e => e && e.id).map(e => ({ id: e.id, s: +e.season || 1, n: +e.episode_num || 0, t: txt(e.title), e: e.container_extension || 'mp4', d: secs(e.info), plot: txt(e.info && e.info.plot), p: txt(e.info && e.info.movie_image) }));
+  eps.sort((a, b) => a.s - b.s || a.n - b.n);
+  return { ...common((r && r.info) || {}), eps };
+}
+const epKey = (T, e) => `${T.v.s}:ep:${e.id}`;
+const epLab = e => `S${e.s} E${e.n}`;
+const epName = (T, e) => { const t = e.t.replace(T.v.n, '').replace(/^.*?\bs\d+\s*[ex]\s*\d+/i, '').replace(/^[\s\-–:.]+/, '').trim(); return t || trText(`Časť ${e.n}`); };
+/** The episode to go on with: the one started last, the next one after a finished one, or the first. */
+function epNow(T) {
+  const eps = (T.info && T.info.eps) || [], seen = vodSeen()[T.key];
+  const i = seen ? eps.findIndex(e => String(e.id) === String(seen.epId)) : -1;
+  if (i < 0) return eps[0] || null;
+  const x = vodSeen()[epKey(T, eps[i])];
+  return x && x.done && eps[i + 1] ? eps[i + 1] : eps[i];
+}
+const minTxt = s => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+function renderTitle() {
+  const T = VS.title; if (!T) return;
+  const i = T.info, seen = vodSeen(), fav = vodFavs().some(f => f.key === T.key), v = T.v;
+  const img = v.p || (i && i.img) || '', bg = (i && i.bg) || img;
+  const meta = [v.y || (i && i.y), i && i.d ? minTxt(i.d) : '', (v.r || (i && i.r)) > 0 ? '★ ' + (v.r || i.r) : '', i && i.genre].filter(Boolean);
+  let acts = '', eps = '';
+  if (T.kind === 'movie') {
+    const x = seen[T.key], on = x && !x.done && x.t > 30;
+    acts = `<button class="btn primary f" data-act="v-play" data-group="main" data-v="${on ? 'go' : '0'}">${I('play')}${on ? 'Pokračovať' : 'Prehrať'}</button>` + (on ? `<button class="btn f" data-act="v-play" data-v="0" data-group="main">${I('restart')}Od začiatku</button>` : '');
+    if (on && x.d) acts += `<span class="v-left"><span class="bar"><i style="width:${x.t / x.d * 100}%"></i></span>Zostáva ${minTxt(x.d - x.t)}</span>`;
+  } else if (i) {
+    const e = epNow(T);
+    if (e) acts = `<button class="btn primary f" data-act="v-ep" data-id="${esc(e.id)}" data-group="main">${I('play')}${seen[T.key] ? 'Pokračovať' : 'Prehrať'} ${epLab(e)}</button>`;
+    const ss = [...new Set(i.eps.map(e => e.s))];
+    if (!ss.includes(VS.season)) VS.season = e ? e.s : ss[0];
+    eps = (ss.length > 1 ? `<div class="chips hscroll">${ss.map(s => `<button class="chip f ${s === VS.season ? 'on' : ''}" data-act="v-season" data-v="${s}" data-group="main">${`${s}. séria`}</button>`).join('')}</div>` : '')
+      + `<div class="v-eps">${i.eps.filter(e => e.s === VS.season).map(e => epRow(T, e, seen)).join('')}</div>`;
+    if (!i.eps.length) eps = `<p class="empty">${esc(T.err || 'Tento seriál zatiaľ nemá žiadne časti.')}</p>`;
+  }
+  $('#title').innerHTML = `${bg ? `<div class="v-bg" style="background-image:url('${esc(imgUrl(bg)).replace(/'/g, '%27')}')"></div>` : ''}
+    <div class="v-head">${poster({ n: v.n, p: img }, 'big')}<div class="v-txt"><h2 class="s-title" data-notr>${esc(v.n)}</h2><div class="meta" data-notr>${meta.map(x => `<span>${esc(x)}</span>`).join('')}</div>
+      <div class="actions">${acts}<button class="btn f" data-act="v-fav" data-group="main">${I(fav ? 'heart-f' : 'heart')}${fav ? 'V zozname' : 'Do zoznamu'}</button></div>
+      ${i ? `${i.plot ? `<p class="v-plot" data-notr>${esc(i.plot)}</p>` : ''}${i.cast ? `<p class="muted">Hrajú: <span data-notr>${esc(i.cast)}</span></p>` : ''}${i.dir ? `<p class="muted">Réžia: <span data-notr>${esc(i.dir)}</span></p>` : ''}` : `<p class="muted"><span class="spin"></span></p>`}</div></div>${eps}`;
+}
+function epRow(T, e, seen, act = 'v-ep') {
+  const x = seen[epKey(T, e)], f = x ? (x.done ? 1 : x.d ? x.t / x.d : 0) : 0;
+  return `<button class="v-epi f ${P.vod && P.vod.ep && P.vod.ep.id === e.id ? 'cur' : ''}" data-act="${act}" data-id="${esc(e.id)}" data-group="main"><span class="v-en">${e.n || ''}</span><span class="v-et"><b data-notr>${esc(epName(T, e))}</b><small>${[e.d ? minTxt(e.d) : '', x && x.done ? 'Videné' : ''].filter(Boolean).join(' · ')}</small>${f && f < 1 ? `<span class="bar"><i style="width:${f * 100}%"></i></span>` : ''}</span>${x && x.done ? I('check') : I('play')}</button>`;
+}
+/* Playing. P.vod says what; byId.vod stands in for the channel the player expects. */
+const canType = c => { try { return !!window.MediaSource && MediaSource.isTypeSupported(c); } catch { return false; } };
+async function playVod(T, ep, from) {
+  const a = vodAccounts().find(a => a.id === T.v.s); if (!a) return;
+  if (P.open) { saveVod(); closePanel(true); if (P.mini) exitMini(); if (M.on) endMulti(); }
+  else { P.appFocus = nav.cur; clearFocus(); P.open = true; player.hidden = false; document.body.classList.add('playing'); nativePlaying(true); }
+  if (P.ch && P.ch !== 'vod') P.last = P.ch;
+  const key = ep ? epKey(T, ep) : T.key, x = vodSeen()[key], d = ep ? ep.d : (T.info && T.info.d) || 0;
+  const at = from != null ? from : x && !x.done && x.t > 30 ? Math.max(0, x.t - 5) : 0;
+  const ext = ep ? ep.e : (T.info && T.info.e) || T.v.e || 'mp4', id = encodeURIComponent(ep ? ep.id : T.v.i);
+  const url = `${a.x.base}/${ep ? 'series' : 'movie'}/${encodeURIComponent(a.x.user)}/${encodeURIComponent(a.x.pass)}/${id}.${ext}`;
+  const me = P.vod = { T, ep, key, title: ep ? `${epLab(ep)} · ${epName(T, ep)}` : T.v.n, sub: ep ? T.v.n : '' };
+  byId.vod = { id: 'vod', n: '', name: ep ? `${T.v.n} · ${epLab(ep)}` : T.v.n, cat: '', url, logoUrl: '', c1: '#3D4A66', c2: '#8B93A7', ua: a.ua };
+  P.ch = 'vod'; P.tileCh = null; P.real = true; P.rec = null; P.mode = 'vod'; P.offset = 0; P.paused = false; P.prefApplied = false;
+  player.classList.add('real', 'vod'); player.classList.remove('paused'); hideStatus(); $('#dog').innerHTML = '';
+  if (P.aspect !== 'fit') setOpt('aspect', 'fit', true);
+  engine.live0 = engine.via0 = '';
+  const src = { url, ua: a.ua, live: false, vod: true, startAt: at, dur: d, kind: Native ? guessKind(url) || 'file' : 'file' };
+  renderOSD(); renderMini(); if (!P.mini) showOSD();
+  if (!Native && relayHasFfmpeg()) {
+    // What the browser cannot play has to be known beforehand: with AC-3 sound it would play a silent film and say nothing.
+    engine.close(); showStatus('spin', 'Načítavam film…');
+    const f = await fileInfo(url, src);
+    if (P.vod !== me) return;
+    if (f.duration) src.dur = f.duration;
+    const V = f.streams.find(s => s.codec_type === 'video' && s.codec_name !== 'mjpeg' && s.codec_name !== 'png'), A = f.streams.find(s => s.codec_type === 'audio');
+    const hevc = canType('video/mp4; codecs="hvc1.1.6.L120.90"'), okV = !V || V.codec_name === 'h264' && !/10/.test(V.pix_fmt || '') || /vp[89]|av1/.test(V.codec_name) || V.codec_name === 'hevc' && hevc;
+    const okA = !A || /^(aac|mp3|opus|vorbis|flac)$/.test(A.codec_name);
+    if (f.streams.length && (!okV || !okA || !/^(mp4|m4v|mov|mkv|webm)$/i.test(ext) || ext === 'mkv' && V && V.codec_name === 'hevc')) src.remux = okV ? 'audio' : 'video';
+  }
+  engine.open(src);
+}
+/** Remembers where it stopped (called every few seconds and when leaving). */
+function saveVod(done) {
+  const x = P.vod; if (!x || P.error) return;
+  const t = engine.pos(), d = engine.dur();
+  if (!done && !(t > 5 && engine.everPlayed)) return;
+  const all = vodSeen(), { T, ep } = x, now = Date.now(), card = { kind: T.kind, n: T.v.n, p: T.v.p || (T.info && T.info.img) || '', y: T.v.y, r: T.v.r, e: T.v.e, c: T.v.c };
+  done = done || d > 60 && d - t < Math.min(120, d * 0.05);
+  all[x.key] = { ...(ep ? {} : card), t: Math.round(t), d: Math.round(d), at: now, ...(done ? { done: 1 } : {}) };
+  if (ep) all[T.key] = { ...card, epId: ep.id, ep: epLab(ep), t: Math.round(t), d: Math.round(d), at: now, ...(done && !nextEp() ? { done: 1 } : {}) };
+  const keys = Object.keys(all);
+  if (keys.length > 1500) keys.sort((a, b) => all[a].at - all[b].at).slice(0, 300).forEach(k => delete all[k]);
+  store.set('vodSeen', all);
+}
+function nextEp(d = 1) { const { T, ep } = P.vod || {}; if (!ep || !T.info) return null; const i = T.info.eps.findIndex(e => e.id === ep.id); return i < 0 ? null : T.info.eps[i + d] || null; }
+function vodEnded() {
+  // A film cut off by the provider also "ends"; near the real end only.
+  const t = engine.pos(), d = engine.dur();
+  if (d > 60 && t < d * 0.9 && d - t > 180) { engine.fail('network', 'Server ukončil spojenie'); return; }
+  const n = nextEp(), T = P.vod.T;
+  saveVod(true);
+  if (n) { toast(`Ďalej: ${epLab(n)} · ${epName(T, n)}`); P.vod = null; playVod(T, n, 0); } else closePlayer();
+}
+function endVod() { if (!P.vod) return; saveVod(); if (S.screen === 'title' || S.screen === 'vod') stale = true; P.vod = null; delete byId.vod; player.classList.remove('vod'); }
+function seekVod(d) { const D = engine.dur(); vodTo(engine.pos() + d, D); }
+function vodTo(t, D = engine.dur()) { P.paused = false; player.classList.remove('paused'); engine.seekTo(Math.max(0, D ? Math.min(t, D - 3) : t)); if (engine.v.paused && engine.state === 'playing') engine.resume(); }
+const clock = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, p = n => String(n).padStart(2, '0'); return h ? `${h}:${p(m)}:${p(s % 60)}` : `${m}:${p(s % 60)}`; };
+function renderVodOSD() {
+  const x = P.vod, t = engine.pos(), d = engine.dur(), f = d ? Math.min(1, t / d) : 0, n = nextEp(), tr = trackSummary();
+  $('#oTile').innerHTML = '';
+  $('#oName').textContent = x.sub || x.title; $('#oName').setAttribute('data-notr', '');
+  $('#oStatus').innerHTML = P.paused ? '<span class="badge">Pozastavené</span>' : '';
+  $('#oClock').textContent = (SLEEP.at ? `⏾ ${sleepLeft()} · ` : '') + hm(Date.now());
+  $('#oTitle').textContent = x.sub ? x.title : ''; $('#oTitle').setAttribute('data-notr', '');
+  $('#oMeta').innerHTML = `<span>Zvuk: ${esc(tr.audio)}</span><span>Titulky: ${esc(tr.text)}</span>${d ? `<span>Koniec o ${hm(Date.now() + (d - t) * 1000)}</span>` : ''}`;
+  $('#sBuf').style.width = 0; $('#sPlayed').style.width = f * 100 + '%'; $('#sHead').style.left = f * 100 + '%';
+  $('#sStart').textContent = '0:00'; $('#sPos').textContent = clock(t); $('#sEnd').textContent = d ? clock(d) : '';
+  for (const b of ['#cPlay', '#cPlay2']) $('use', $(b)).setAttribute('href', P.paused ? '#i-play' : '#i-pause');
+  $('.tip', $('#cPlay')).textContent = P.paused ? 'Prehrať' : 'Pauza';
+  $('#cEps').hidden = !x.ep; $('#cNextEp').hidden = !n;
+  $('#oNext').innerHTML = n ? `Ďalej <b>${epLab(n)}</b><span data-notr>${esc(epName(x.T, n))}</span>` : '';
+  if (isPortraitPhone()) renderVodPort();
+}
+function epsPanel() { const { T, ep } = P.vod, seen = vodSeen(); return `<div class="panel-head"><h3>Časti</h3><span>${`${ep.s}. séria`}</span></div><div class="plist">${T.info.eps.filter(e => e.s === ep.s).map(e => epRow(T, e, seen, 'v-epp')).join('')}</div>`; }
+function renderVodPort() {
+  const x = P.vod, i = x.T.info || {}, key = x.key;
+  if ($('#ppHead').dataset.vod === key) return;
+  $('#ppHead').dataset.vod = key;
+  $('#ppHead').innerHTML = `<h2 class="pp-t" data-notr>${esc(x.title)}</h2>${x.sub ? `<p class="pp-next" data-notr>${esc(x.sub)}</p>` : ''}<p class="pp-next" data-notr>${esc((x.ep && x.ep.plot) || i.plot || '')}</p>`;
+  $('#ppActs').dataset.key = 'vod';
+  $('#ppActs').innerHTML = [['p-audio', 'audio', 'Zvuk a titulky'], ['p-restart', 'restart', 'Od začiatku'], ['p-sleep', 'moon', 'Časovač'], ['p-mini', 'pip', 'Malé okienko'], canFloat() ? ['p-float', 'float', 'Nad aplikáciami'] : null].filter(Boolean).map(([a, ic, l]) => `<button class="pp-act f" data-act="${a}">${I(ic)}<span>${l}</span></button>`).join('');
+  $('#ppChips').innerHTML = ''; LAZY.delete($('#ppList')); $('#ppList').dataset.ch = 'vod';
+  $('#ppList').innerHTML = x.ep ? x.T.info.eps.filter(e => e.s === x.ep.s).map(e => epRow(x.T, e, vodSeen(), 'v-epp')).join('') : '';
+}
+function vodAct(act, el) {
+  const T = VS.title, d = el.dataset;
+  switch (act) {
+    case 'v-open': openTitle(d.id); break;
+    case 'v-kind': VS.kind = d.v; VS.cat = 'all'; renderVod(true); $('#s-vod').scrollTop = 0; break;
+    case 'v-cat': VS.cat = d.v; renderVod(true); break;
+    case 'v-sort': VS.sort = { new: 'az', az: 'top', top: 'new' }[VS.sort] || 'new'; store.set('vodSort', VS.sort); renderVod(true); break;
+    case 'v-reload': loadVod(true); renderVod(true); break;
+    case 'v-unlock': withPin(() => { rebuildLock(); go('vod'); }, { sub: 'Tento obsah je zamknutý rodičovským zámkom.' }); break;
+    case 'v-season': VS.season = +d.v; renderTitle(); nav.cur = null; setFocus($(`#title [data-act="v-season"][data-v="${d.v}"]`), { noScroll: true }); break;
+    case 'v-play': playVod(T, null, d.v === '0' ? 0 : null); break;
+    case 'v-ep': { const e = T.info.eps.find(e => String(e.id) === d.id); if (e) playVod(T, e, null); break; }
+    case 'v-epp': { const x = P.vod, e = x && x.T.info.eps.find(e => String(e.id) === d.id); if (e) { closePanel(true); playVod(x.T, e, null); } break; }
+    case 'v-next': { const n = nextEp(), x = P.vod; if (n) playVod(x.T, n, null); break; }
+    case 'v-eps': openPanel('eps'); break;
+    case 'v-lock': withPin(() => { LOCK.vod = !LOCK.vod; saveLock(); renderLockRows(); setFocus($('[data-act="v-lock"]'), { noScroll: true }); }, PIN_CHANGE); break;
+    case 'v-fav': {
+      const l = vodFavs(), on = l.some(f => f.key === T.key);
+      store.set('vodFavs', on ? l.filter(f => f.key !== T.key) : [{ key: T.key, kind: T.kind, n: T.v.n, p: T.v.p, y: T.v.y, r: T.v.r, e: T.v.e }, ...l].slice(0, 300));
+      renderTitle(); nav.cur = null; setFocus($('#title [data-act="v-fav"]'), { noScroll: true }); break;
+    }
+  }
+}
+
 /* ---------- Recordings (local server) ---------- */
 let RECS = [], recT = 0;
 const recFor = (ch, start) => RECS.find(r => r.ch === ch && r.start === start && r.status !== 'failed');
@@ -1924,7 +2402,7 @@ function startMulti(id) {
     M.on = true; M.ch = id; M.saved = { mode: 'live', offset: 0, archStart: 0, base: null, rec: null, paused: false, prefApplied: false };
     player.classList.add('multi'); player.classList.remove('solo2');
     const o = otherEngine();
-    o.open(srcFor(ch, { live: true, kind: P.kinds[id] }));
+    openLive(o, ch);
     o.v.muted = true;
     pushRecent(id);
     paneLabels();
@@ -2033,7 +2511,7 @@ async function openPair() {
     closeModal();
     if (!/^https?:\/\//i.test(m3u)) { toast('Z mobilu neprišla platná adresa playlistu'); return; }
     toast('Údaje z mobilu prijaté');
-    if (S.screen !== 'settings') go('settings');
+    if (S.screen !== 'settings' || S.setPage !== 'playlist') openSetPage('playlist');
     importPlaylist({ name: s(d.name) || (LIB ? `Playlist ${LIB.sources.length + 1}` : 'Môj IPTV'), m3u, epg, ua: '' });
   };
   pairT = setTimeout(poll, 2000);
@@ -2217,7 +2695,7 @@ const TOUR = () => {
       li: [['Pauza a pretáčanie', 'aj živého vysielania; Naživo ťa vráti späť'], ['Zvuk, titulky, kvalita', 'jazyk si appka pamätá, pomer strán pre každý kanál zvlášť'], ['Časovač vypnutia', 'po 15 minútach až 2 hodinách alebo na konci relácie'], ['Dva obrazy', 'dva kanály vedľa seba'], ['Malé okienko', 'kanál hrá v rohu, kým prechádzaš appku' + (Native && nativeInfo && nativeInfo.pip ? ', a aj nad inými aplikáciami' : '')]] },
     { ic: IS_TV ? 'list' : 'hist', t: 'Ovládanie', p: IS_TV ? 'Celá appka sa ovláda diaľkovým ovládačom.' : isPhone() ? 'Gestá na mobile a tablete.' : 'Myš, klávesnica aj dotyk.', li: ctrl },
     { ic: 'settings', t: 'Prispôsob si to', p: 'Všetko v Nastaveniach.',
-      li: [['Písmo a ikony', 'väčšie písmo, tlačidlá len s ikonami'], ['Jazyk', '17 jazykov, aj zvuk a titulky podľa zariadenia'], ['Vzhľad', 'veľkosť a tvar kariet, farba zvýraznenia, štýl'], ['Rodičovský zámok', 'PIN na kategórie aj jednotlivé kanály'], ['Po spustení', 'pokračovať naposledy pozeraným kanálom']] },
+      li: [['Písmo a ikony', 'väčšie písmo, tlačidlá len s ikonami'], ['Jazyk', '23 jazykov, aj zvuk a titulky podľa zariadenia'], ['Vzhľad', 'veľkosť a tvar kariet, farba zvýraznenia, štýl'], ['Rodičovský zámok', 'PIN na kategórie aj jednotlivé kanály'], ['Po spustení', 'pokračovať naposledy pozeraným kanálom']] },
     { ic: 'plus', t: 'Poďme na to', p: LIB ? 'Playlist už máš. Ďalší pridáš v Nastaveniach → Playlist.' : 'Pridaj svoj prvý playlist. Adresu ti dal poskytovateľ IPTV (M3U odkaz alebo server, meno a heslo).', last: true,
       li: [['Playlist', 'odkaz M3U alebo prihlásenie Xtream Codes'], ...(canPair() ? [['Z mobilu (QR)', 'adresu napíšeš pohodlne v mobile a pošleš ju sem']] : []),
         ['Z iného zariadenia', 'Nastavenia → Preniesť: kanály v rovnakom poradí aj s kategóriami'], ['Jazyk', 'Nastavenia: appka, zvuk a titulky']] },
@@ -2262,6 +2740,7 @@ const isPortraitPhone = () => isPhone() && innerHeight > innerWidth && !P.mini;
 const PANEL_X = `<button class="panel-x m-only" data-act="panel-close" aria-label="Zavrieť">${I('x')}</button>`;
 /** The player's less frequent actions: the "⋯" sheet in landscape, a row of chips below the picture upright. */
 function playerActions() {
+  if (P.vod) return [['p-audio', 'audio', 'Zvuk a titulky'], P.vod.ep ? ['v-eps', 'list', 'Časti'] : null, ['p-sleep', 'moon', SLEEP.at ? `Vypnem o ${sleepLeft()}` : 'Časovač'], ['p-mini', 'pip', 'Malé okienko'], canFloat() ? ['p-float', 'float', 'Nad aplikáciami'] : null, ['p-restart', 'restart', 'Od začiatku'], ['p-stats', 'eye', $('#pStats').hidden ? 'Technické info' : 'Skryť technické info']].filter(Boolean);
   const fav = isFav(P.ch);
   return [
     ['p-prog', 'guide', 'Program'],
@@ -2277,6 +2756,7 @@ function playerActions() {
   ].filter(Boolean);
 }
 function renderPort() {
+  if (P.vod) return renderVodPort();
   const ch = byId[P.ch]; if (!ch) return;
   const now = Date.now(), pos = now - P.offset * 1000, p = progAt(ch.id, pos), nx = progNext(ch.id, p);
   $('#ppHead').innerHTML = `<div class="pp-ch">${tileStatic(ch, 'mini')}<div><b>${ch.n} · ${esc(ch.name)}</b>${$('#oStatus').innerHTML}</div></div>`
@@ -2400,6 +2880,7 @@ function renderSheet(name) {
     return;
   }
   if (name === 'sleep') { sheet.innerHTML = sleepSheet(); return; }
+  if (name === 'eps') { sheet.innerHTML = epsPanel(); return; }
   if (name === 'audio' && P.real) { sheet.innerHTML = realAudioSheet(); return; }
   if (name === 'audio') {
     const sec = (title, k, list) => `<div class="sheet-sec">${title}</div>` + list.map(([v, l, s]) =>
@@ -2588,11 +3069,18 @@ function openPlaylist(isNew, srcId) {
 function activate(el, e) {
   if (!el) return;
   const a = el.dataset.act, id = el.dataset.ch;
+  if (a.startsWith('v-')) return vodAct(a, el);
   switch (a) {
-    case 'screen': go(el.dataset.screen); break;
+    case 'screen':
+      if (el.dataset.screen === 'settings') { if (S.setPage && S.screen === 'settings') { openSetPage(''); break; } S.setPage = S.screen === 'organize' ? S.orgFrom || '' : ''; if (el.closest('#topnav')) nav.mem['main:settings'] = null; }
+      go(el.dataset.screen); break;
+    case 'set-page': openSetPage(el.dataset.id || ''); break;
     case 'play': openOrTune(id); break;
+    case 'zap-pic': openOrTune($('#hero').dataset.stch); break;
+    case 'zap-cat': zapCat(+el.dataset.v); break;
+    case 'zap-sec': zapGo(el.dataset.v); break;
     case 'cat': S.catId = el.dataset.sec; nav.mem['main:cat'] = null; go('cat'); break;
-    case 'look': setSetting('look', { classic: 'glass', glass: 'simple', simple: 'classic' }[S.set.look] || 'classic'); break;
+    case 'look': setSetting('look', { classic: 'glass', glass: 'simple', simple: 'stage', stage: 'zap', zap: 'classic' }[S.set.look] || 'classic'); break;
     case 'chip': {
       const w = el.dataset.which, v = el.dataset.v;
       if (w === 'ch') { S.chipCh = v; renderChannels(); } else { S.chipGuide = v; renderGuide(); }
@@ -2610,9 +3098,9 @@ function activate(el, e) {
       if (!el.classList.contains('armed')) { el.classList.add('armed'); toast('Stlač ešte raz a nastavenia, sekcie aj obľúbené sa vrátia do pôvodného stavu'); setTimeout(() => el.classList.remove('armed'), 3000); break; }
       S.set = Object.assign({}, DEFAULT_SET); S.sections = defaultSections(); S.quick = DEFAULTS.quick.slice(); S.recent = DEFAULTS.recent.slice(); S.rem = new Set();
       store.set('order:' + S.libKey, null); S.order = loadOrder(S.libKey); renumber();
-      nativeOpts.buf = engineOpts.buf = S.set.buf; nativeOpts.afr = !!(Native && IS_TV); syncAutoPip(); epgCache.clear();
+      nativeOpts.buf = engineOpts.buf = S.set.buf; nativeOpts.keep = engineOpts.keep = +S.set.keep; nativeOpts.afr = !!(Native && IS_TV); syncAutoPip(); epgCache.clear();
       save(); store.set('recent:' + S.libKey, S.recent); store.set('rem:' + S.libKey, []);
-      applySettings(); renderSettings(); setFocus($('[data-act="reset"]'), { noScroll: true }); toast('Pôvodný stav obnovený');
+      applySettings(); renderSettings(); setFocus($('[data-act="reset"]') || pickDefault(), { noScroll: true }); toast('Pôvodný stav obnovený');
       break;
     case 'close-modal': closeModal(); break;
     case 'save-playlist': {
@@ -2629,7 +3117,7 @@ function activate(el, e) {
       const src = { id: editSrc || undefined, name: $('#plName').value.trim() || (LIB ? `Playlist ${LIB.sources.length + (editSrc ? 0 : 1)}` : 'Môj IPTV'), m3u, epg, ua: $('#plUa').value.trim() };
       plDraft = draft;
       closeModal();
-      if (S.screen !== 'settings') go('settings');
+      if (S.screen !== 'settings' || S.setPage !== 'playlist') openSetPage('playlist');
       importPlaylist(src);
       break;
     }
@@ -2652,7 +3140,7 @@ function activate(el, e) {
     case 'xfer-recv': xferRecv(); break;
     case 'xfer-scan': xferScan(); break;
     case 'xfer-take': { const b = pendingBundle; pendingBundle = null; if (b) applyBundle(b); break; }
-    case 'org-open': S.orgSel = el.dataset.id || 'quick'; nav.mem['main:organize'] = null; go('organize'); break;
+    case 'org-open': S.orgFrom = S.screen === 'settings' ? S.setPage : ''; S.orgSel = el.dataset.id || 'quick'; nav.mem['main:organize'] = null; go('organize'); break;
     case 'org-sel':
       S.orgSel = el.dataset.id; renderOrganizer(); refocusOrg(el);
       if (!isWide()) $('#orgRight').scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
@@ -2822,10 +3310,11 @@ function activate(el, e) {
       refreshSheet();
       break;
     }
-    case 'p-retry': hideStatus(); engine.retry(); break;
+    case 'p-retry': hideStatus(); if (engine.src && engine.src.live && byId[P.ch]) { BACK.delete(P.ch); startLive(byId[P.ch]); } else engine.retry(); break;
     case 'seek': {
       if (!e || e.clientX == null) break;
       const r = $('.track', el).getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+      if (P.vod) { const D = engine.dur(); if (D) vodTo(f * D, D); renderOSD(); armHide(); break; }
       const now = Date.now(), p = progAt(P.ch, now - P.offset * 1000);
       const target = Math.max(0, (now - Math.min(now, p.start + f * (p.end - p.start))) / 1000);
       if (P.real) seekReal(P.offset - target);
@@ -2911,7 +3400,9 @@ document.addEventListener('keydown', e => {
     // In the Android app, Back on the top menu of the home screen leaves the app.
     if (Native && S.screen === 'home' && nav.cur && nav.cur.closest('.topbar')) { Native.exit(); return; }
     if (nav.cur && nav.cur.closest('.topbar')) { setFocus(pickDefault()); return; }
-    if (S.screen === 'organize') { endGrab(); go('settings'); return; }
+    if (S.screen === 'organize') { endGrab(); S.setPage = S.orgFrom || ''; go('settings'); return; }
+    if (S.screen === 'settings' && S.setPage) { openSetPage(''); return; }
+    if (S.screen === 'title') { go(VS.back || 'vod'); return; }
     if (S.screen !== 'home') { go('home'); return; }
     setFocus($('#topnav .nav-item.active'));
     return;
@@ -2990,11 +3481,12 @@ function playerKey(k) {
     if (k === 'right') { if (engine !== E2) swapPane(); return; }
     if (k === 'back' || k === 'bksp') { endMulti(); toast('Jeden obraz'); return; }
   }
+  if (P.vod && DIRS[k]) { if (k === 'left' || k === 'right') seek(k === 'left' ? -30 : 30); else showOSD(); return; }
   switch (k) {
     case 'up': step(1); break;
     case 'down': step(-1); break;
-    case 'left': openPanel('list'); break;
-    case 'right': openPanel('prog'); break;
+    case 'left': if (zapOn()) zapShrink(); else openPanel('list'); break;
+    case 'right': if (zapOn()) zapShrink(); else openPanel('prog'); break;
     case 'ok': showOSD('#cPlay'); break;
     case 'info': showBanner(); break;
     case 'back': case 'bksp': if (forcedLand) toggleRotate(false); else if (S.set.backMini === 'on') enterMini(); else closePlayer(); break;
@@ -3082,20 +3574,23 @@ player.addEventListener('click', e => {
   if (P.osd) hideOSD(); else showOSD();
 });
 let resizeT;
-addEventListener('resize', () => { if (P.open && isPortraitPhone()) renderPort(); clearTimeout(resizeT); resizeT = setTimeout(() => { if (S.screen === 'guide') renderGuide(true); if (S.screen === 'home') renderHome(); if (S.screen === 'channels') renderChannels(); if (S.screen === 'cat') renderCat(); }, 200); });
+addEventListener('resize', () => { if (P.open && isPortraitPhone()) renderPort(); clearTimeout(resizeT); resizeT = setTimeout(() => { if (S.screen === 'guide') renderGuide(true); if (S.screen === 'home') renderHome(); if (S.screen === 'channels') renderChannels(); if (S.screen === 'cat') renderCat(); if (S.screen === 'vod') renderVod(true); }, 200); });
 
 /* ---------- Clock ---------- */
+let vodTick = 0;
+addEventListener('pagehide', () => saveVod());
 setInterval(() => {
   const now = Date.now();
   $('#hClock').textContent = hm(now);
   if (P.open) {
+    if (P.vod && !P.paused && ++vodTick % 5 === 0) saveVod();
     if (P.real) syncOffset();
     else if (P.paused) P.offset = Math.min(P.offset + 1, maxOffset());
     if (P.osd) renderOSD(); else if (isPortraitPhone()) renderPort();
     if (P.subs !== 'off' && !P.paused && now % 4000 < 1000) { subI++; renderSubs(); }
   }
 }, 1000);
-setInterval(() => { if (!P.open) updateCaps(); updateGuideNow(); }, 30000);
+setInterval(() => { if (!P.open || P.mini) updateCaps(); updateGuideNow(); }, 30000);
 /* Reminders: a minute before the start, offer to switch. */
 function checkReminders() {
   const now = Date.now();
@@ -3125,6 +3620,8 @@ applySettings();
 $('#hClock').textContent = hm(Date.now());
 requestAnimationFrame(waves);
 $('#s-channels').addEventListener('scroll', e => lazyNear(e.target, $('#chGrid')), { passive: true });
+$('#s-vod').addEventListener('scroll', e => lazyNear(e.target, $('#vodGrid')), { passive: true });
+home.addEventListener('scroll', e => { if ($('#zList')) lazyNear(e.target, $('#zList')); }, { passive: true });
 $('#s-cat').addEventListener('scroll', e => lazyNear(e.target, $('#catGrid')), { passive: true });
 $('#gScroll').addEventListener('scroll', () => { if (!G.raf) G.raf = requestAnimationFrame(() => { G.raf = 0; fillGuideRows(); }); }, { passive: true });
 applyVolume();
@@ -3145,7 +3642,7 @@ document.addEventListener('focusout', () => setTimeout(() => { if (!isText(docum
   if (Native && nativeInfo && nativeInfo.insets) for (const k of ['t', 'r', 'b', 'l']) document.documentElement.style.setProperty('--sa-' + k, (+nativeInfo.insets[k] || 0) + 'px');
   if (Native && nativeInfo && nativeInfo.tv && !IS_TV) { IS_TV = true; document.documentElement.classList.add('tv'); }
   nativeOpts.afr = !!(Native && IS_TV && S.set.afr !== 'off');
-  nativeOpts.buf = engineOpts.buf = S.set.buf || 'auto';
+  nativeOpts.buf = engineOpts.buf = S.set.buf || 'auto'; nativeOpts.keep = engineOpts.keep = +S.set.keep;
   if (Native) document.documentElement.classList.add('native');
   if (canRecord()) { $('#navRecs').hidden = false; refreshRecs(); }
   let L = null, E = null;
@@ -3164,4 +3661,4 @@ document.addEventListener('focusout', () => setTimeout(() => { if (!isText(docum
   }
 })();
 // Handy in the browser console when something misbehaves: vysielac.engine.tracks(), vysielac.P …
-window.vysielac = { get engine() { return engine; }, P, S, M: () => M, importPlaylist, get channels() { return CH; } };
+window.vysielac = { get vod() { return VOD; }, get engine() { return engine; }, P, S, M: () => M, importPlaylist, get channels() { return CH; } };

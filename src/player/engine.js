@@ -6,7 +6,7 @@
 // buffer, then by reconnecting with back-off. Audio the browser cannot decode (AC-3, E-AC-3, MP2)
 // is retried through the relay's ffmpeg remux when available.
 
-import { streamUrl, remuxUrl, probe, guessKind, useRelay, relayHasFfmpeg } from '../data/net.js';
+import { streamUrl, remuxUrl, shiftInfo, probe, guessKind, useRelay, relayHasFfmpeg } from '../data/net.js';
 
 let HlsMod, TsMod;
 const loadHls = async () => (HlsMod ||= (await import('hls.js')).default);
@@ -21,7 +21,7 @@ const LANG = { sk: 'Slovenčina', slk: 'Slovenčina', slo: 'Slovenčina', cs: '�
   de: 'Deutsch', deu: 'Deutsch', ger: 'Deutsch', hu: 'Magyar', hun: 'Magyar', pl: 'Polski', pol: 'Polski', uk: 'Українська', ukr: 'Українська',
   ru: 'Русский', rus: 'Русский', fr: 'Français', fra: 'Français', fre: 'Français', es: 'Español', spa: 'Español', it: 'Italiano', ita: 'Italiano',
   hr: 'Hrvatski', srp: 'Srpski', sr: 'Srpski', ro: 'Română', ron: 'Română', und: '', mis: '', qaa: 'Pôvodné znenie', mul: 'Viac jazykov' };
-export const engineOpts = { buf: 'auto' };   // buffer profile from settings: low / auto / big / max
+export const engineOpts = { buf: 'auto', keep: 30 };   // buf: buffer profile (low / auto / big / max); keep: minutes of live TV kept for rewinding (0 = off)
 export const langLabel = (lang, name, i) => (name && !/^(audio|stereo|track|stopa)?[\s_-]*\d*$/i.test(name) ? name : '') || LANG[(lang || '').toLowerCase()] || (lang ? lang.toUpperCase() : `Stopa ${i + 1}`);
 // Two-letter codes (settings) to the three-letter ones streams use (both ISO 639-2 forms).
 const LANG3 = { sk: ['slk', 'slo'], cs: ['ces', 'cze'], en: ['eng'], de: ['deu', 'ger'], fr: ['fra', 'fre'], es: ['spa'], it: ['ita'], pt: ['por'], nl: ['nld', 'dut'],
@@ -50,14 +50,17 @@ export class Engine {
     this.state = 'idle';
     this.attempt = 0; this.mediaRecover = 0;
     this.lastT = 0; this.lastProgress = 0; this.okSince = 0;
-    this.retryT = 0;
+    this.retryT = 0; this.ticks = 0;
     const v = video;
     v.addEventListener('playing', () => this.progressed());
     v.addEventListener('waiting', () => this.onWaiting());
     v.addEventListener('loadedmetadata', () => this.cb.onTracks?.());
     v.addEventListener('error', () => { if (this.src && !this.hls && !this.ts) this.fail(CODEC_ERRORS.test(v.error?.message || '') || v.error?.code === 4 ? 'codec' : 'media', v.error?.message || 'Chyba prehrávania'); });
+    v.addEventListener('ended', () => { if (this.src && !this.src.live) this.cb.onEnded?.(); });
     v.audioTracks?.addEventListener?.('addtrack', () => this.cb.onTracks?.());
     v.textTracks?.addEventListener?.('addtrack', () => this.cb.onTracks?.());
+    this.sid = Math.random().toString(36).slice(2, 12);
+    this.shift = null; this.back = 0; this.pz = null;
     setInterval(() => this.watch(), 1000);
   }
 
@@ -70,6 +73,7 @@ export class Engine {
   /** @param {{url: string, ua?: string, ref?: string, live?: boolean, kind?: string, startAt?: number}} src */
   async open(src) {
     const token = ++this.token;
+    this.back = 0; this.backAt = Date.now(); this.lastAvail = 0;
     clearTimeout(this.retryT);
     this.teardown();
     this.src = { live: true, ...src };
@@ -79,11 +83,44 @@ export class Engine {
     await this.start(token);
   }
 
-  close() { ++this.token; clearTimeout(this.retryT); this.teardown(); this.src = null; this.set('idle'); }
+  close() {
+    if (this.src && this.wasKept) shiftInfo(this.sid, true);
+    this.wasKept = false; this.lastAvail = 0;
+    ++this.token; clearTimeout(this.retryT); this.teardown(); this.src = null; this.shift = null; this.set('idle');
+  }
+
+  // ---- live TV from the past: the relay keeps the last minutes (server/timeshift.js) ----
+  keeps() { return !!(this.src && this.src.live && engineOpts.keep && this.kind === 'ts' && useRelay() && !this.src.direct); }
+  async pollShift() {
+    if (!this.keeps() || this.polling) return;
+    const token = this.token;
+    this.polling = true;
+    const i = await shiftInfo(this.sid);
+    this.polling = false;
+    if (token !== this.token) return;
+    this.shift = i && i.on ? { ...i, at: Date.now() } : null;
+    if (this.shift) { this.wasKept = true; this.lastAvail = i.avail; }
+  }
+  /** Plays the channel from `back` seconds ago. */
+  openBack(back) {
+    const token = ++this.token;
+    clearTimeout(this.retryT);
+    this.back = Math.max(0, Math.min(back, (this.avail() || 0) - 1)); this.backAt = Date.now();
+    this.userPaused = false; this.pz = null; this.attempt = 0; this.shift = null;
+    this.set('loading');
+    this.unhold(); this.v.pause();
+    // Several presses in a row are one jump.
+    this.retryT = setTimeout(() => { if (token === this.token) { this.back += (Date.now() - this.backAt) / 1000; this.teardown(); this.start(token); } }, 350);
+  }
 
   async start(token) {
     const s = this.src, v = this.v;
     this.lastT = -1; this.lastProgress = Date.now(); this.okSince = 0;
+    const keep = { sid: this.sid, keep: s.live ? engineOpts.keep : 0, back: this.back };
+    this.shift = null; this.pz = null;
+    clearTimeout(this.pollT);
+    if (s.live) this.pollT = setTimeout(() => this.pollShift(), 700);
+    this.base = s.vod && s.remux ? s.startAt || 0 : 0;
     let kind = s.remux ? 'ts' : s.kind || guessKind(s.url);
     if (!kind) {
       try { kind = (await probe(s.url, s)).type; } catch { kind = 'unknown'; }
@@ -95,7 +132,7 @@ export class Engine {
     this.kind = kind;
     if (!s.remux) s.wasTs = kind === 'ts';
     // direct: our own server's file (recordings), no relay in between.
-    const url = s.remux ? remuxUrl(s.url, s, s.remux === 'video', s.live && s.wasTs) : s.direct ? s.url : streamUrl(s.url, s, s.live && kind === 'ts');
+    const url = s.remux ? remuxUrl(s.url, s, s.remux === 'video', s.live && s.wasTs, keep, s.vod, s.vod && s.startAt) : s.direct ? s.url : streamUrl(s.url, s, s.live && kind === 'ts', keep);
 
     try {
       if (kind === 'hls' && !preferNative) {
@@ -205,8 +242,15 @@ export class Engine {
       if (e.name === 'NotAllowedError') { this.v.muted = true; this.v.play().catch(() => {}); this.cb.onMuted?.(); }
     });
   }
-  pause() { this.userPaused = true; this.unhold(); this.v.pause(); }
-  resume() { this.userPaused = false; this.play(); }
+  pause() { this.pz = this.src?.live && this.shift ? { at: Date.now(), b: this.behind() || 0 } : null; this.pausedAt = Date.now(); this.userPaused = true; this.unhold(); this.v.pause(); }
+  resume() {
+    if (this.src && this.src.vod && this.src.remux && Date.now() - this.pausedAt > 40000) { const t = this.pos(); this.base = -1e9; this.seekTo(t); return; }
+    this.userPaused = false;
+    const z = this.pz; this.pz = null;
+    // After a longer pause the browser's own memory is full or gone; the relay still has the rest.
+    if (z && this.shift && Date.now() - z.at > 40000) { this.openBack(z.b + (Date.now() - z.at) / 1000); return; }
+    this.play();
+  }
 
   // ---- buffering: live IPTV data arrives in bursts, so the picture starts only with a few seconds in reserve,
   // and every stall raises that reserve (2 → 3.5 → 5 … 8 s), the way set-top boxes do it.
@@ -260,6 +304,7 @@ export class Engine {
     // Codec trouble: first convert only the sound (cheap), and if the picture still fails, the picture too.
     if (type === 'codec' && s.remux !== 'video' && useRelay() && relayHasFfmpeg()) {
       s.remux = s.remux ? 'video' : 'audio';
+      if (s.vod) s.startAt = this.pos() || s.startAt;
       this.set('reconnecting', { attempt: 0, reason: 'codec', level: s.remux, detail });
       const token = ++this.token;
       this.teardown();
@@ -269,12 +314,13 @@ export class Engine {
     if (type === 'codec') { this.teardown(); this.set('error', { type, detail }); return; }
     this.attempt++;
     // A channel that never started is most likely offline: give up quickly. One that was playing gets more patience.
-    if (this.attempt > (this.everPlayed ? 8 : 3)) { this.teardown(); this.set('error', { type, detail }); return; }
+    if (this.attempt > (s.tries ? (this.everPlayed ? 3 : 1) : this.everPlayed ? 8 : 3)) { this.teardown(); this.set('error', { type, detail }); return; }
     // The first pause is a full second: providers that allow one connection need a moment to release the old one.
     // One that was playing and got cut off comes back at once, the old connection is already closed.
     const delay = this.attempt === 1 && this.everPlayed && type === 'network' ? 200 : Math.min(10000, 1000 * 2 ** (this.attempt - 1));
     // Archive playback resumes where it stopped; live goes back to the live edge.
-    if (!s.live) s.startAt = this.v.currentTime || s.startAt;
+    if (!s.live) s.startAt = this.v.currentTime ? this.pos() : s.startAt;
+    else if (this.back) this.back = this.behind() || this.back;
     this.set('reconnecting', { attempt: this.attempt, detail });
     const token = ++this.token;
     clearTimeout(this.retryT);
@@ -291,6 +337,7 @@ export class Engine {
 
   watch() {
     const v = this.v;
+    if (this.keeps() && ++this.ticks % 5 === 0) this.pollShift();
     if (!this.src || this.state === 'error' || this.state === 'idle' || this.state === 'reconnecting') return;
     if (this.holding) { if (this.state === 'playing') this.set('buffering'); }
     if (v.paused) { this.lastProgress = Date.now(); return; }
@@ -328,12 +375,28 @@ export class Engine {
   }
   /** Seconds behind the live edge, or null when unknown. */
   behind() {
-    if (!this.src || !this.src.live || this.v.readyState < 1) return null;
+    if (!this.src || !this.src.live) return null;
+    const k = this.v.readyState < 1 ? null : this.shift;
+    if (k) return Math.max(0, k.edge + (Date.now() - k.at) / 1000 - k.start - this.v.currentTime);
+    if (this.lastAvail) return this.state === 'loading' ? this.back + (Date.now() - this.backAt) / 1000 : null;   // the relay has not answered yet
+    if (this.v.readyState < 1) return null;
     return Math.max(0, this.liveEdge() - this.v.currentTime);
   }
-  canBack(sec) { return this.v.currentTime - sec >= this.earliest() + 0.3; }
+  /** Seconds of the past that can be played, or null when the browser's own memory is all there is. */
+  avail() { return this.shift ? this.shift.avail : this.lastAvail || null; }
+  canBack(sec) { return this.v.currentTime - sec >= this.earliest() + 0.3 || this.avail() != null && (this.behind() || 0) + sec < this.avail() - 1; }
   seekBy(d) {
     const v = this.v;
+    if (this.avail() != null && this.src.live) {
+      const to = v.currentTime + d, b = v.buffered;
+      let here = false;
+      if (this.state !== 'loading') for (let i = 0; i < b.length; i++) if (to >= b.start(i) + 0.3 && to <= b.end(i) - 1) here = true;
+      if (!here) {
+        const back = Math.max(0, (this.behind() || 0) - d);
+        this.openBack(back < 8 ? 0 : back);
+        return;
+      }
+    }
     const max = this.src && this.src.live ? this.liveEdge() : (Number.isFinite(v.duration) ? v.duration - 1 : v.currentTime + d);
     v.currentTime = Math.max(this.earliest(), Math.min(max, v.currentTime + d));
   }
@@ -345,6 +408,21 @@ export class Engine {
     if (s.length) return s.end(s.length - 1);
     const b = v.buffered;
     return b.length ? b.end(b.length - 1) : v.currentTime;
+  }
+
+  // ---- films (seconds in the film; a converted one starts anew at each jump) ----
+  pos() { return this.src && this.src.vod && this.state === 'loading' && this.src.startAt ? this.src.startAt : (this.base || 0) + this.v.currentTime; }
+  dur() { const d = this.v.duration; return this.src && !this.src.remux && Number.isFinite(d) && d > 0 ? d : (this.src && this.src.dur) || 0; }
+  seekTo(sec) {
+    const v = this.v, b = v.buffered, at = sec - (this.base || 0);
+    if (!this.src) return;
+    if (!this.src.remux) { if (v.readyState) v.currentTime = sec; else this.src.startAt = sec; return; }
+    for (let i = 0; i < b.length; i++) if (at >= b.start(i) && at < b.end(i) - 1) { v.currentTime = at; return; }
+    this.src.startAt = sec;
+    const token = ++this.token;
+    clearTimeout(this.retryT);
+    this.userPaused = false; this.set('loading'); this.unhold(); v.pause();
+    this.retryT = setTimeout(() => { if (token === this.token) { this.teardown(); this.start(token); } }, 350);
   }
 
   // ---- tracks ----

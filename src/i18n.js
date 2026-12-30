@@ -11,7 +11,8 @@ import { textId } from './i18n-id.js';
 /** The app's languages, each named in itself. */
 export const UI_LANGS = [['en', 'English'], ['sk', 'Slovenčina'], ['cs', 'Čeština'], ['de', 'Deutsch'], ['pl', 'Polski'], ['hu', 'Magyar'],
   ['es', 'Español'], ['fr', 'Français'], ['it', 'Italiano'], ['pt', 'Português'], ['ru', 'Русский'], ['uk', 'Українська'], ['tr', 'Türkçe'],
-  ['hi', 'हिन्दी'], ['zh', '中文（简体）'], ['ja', '日本語'], ['id', 'Bahasa Indonesia']];
+  ['hi', 'हिन्दी'], ['zh', '中文（简体）'], ['ja', '日本語'], ['id', 'Bahasa Indonesia'],
+  ['nl', 'Nederlands'], ['ro', 'Română'], ['el', 'Ελληνικά'], ['hr', 'Hrvatski'], ['bg', 'Български'], ['sv', 'Svenska']];
 
 const pick = () => {
   try { const s = JSON.parse(localStorage.getItem('vysielac2:settings3') || '{}'); if (UI_LANGS.some(l => l[0] === s.ui)) return s.ui; } catch {}

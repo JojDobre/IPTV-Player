@@ -68,6 +68,45 @@ async function m3uFile(msg, post) {
   return parseM3U(text);
 }
 
+/** One question to a provider's Xtream API. */
+async function xapi({ x, ua, relay, action, params }) {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 90000);
+  try {
+    const more = Object.entries(params || {}).map(([k, v]) => `&${k}=${enc(v)}`).join('');
+    return await (await open(`${x.base}/player_api.php?username=${enc(x.user)}&password=${enc(x.pass)}&action=${action}${more}`, { ua, relay }, c.signal)).json();
+  } finally { clearTimeout(t); }
+}
+const yearOf = v => (/\b(19|20)\d\d\b/.exec(String(v || '')) || [''])[0];
+/** Films and series of all the accounts, cut down to what the lists show. */
+async function vod(msg, post) {
+  const out = { sig: msg.sig, at: Date.now(), movie: { cats: [], items: [] }, series: { cats: [], items: [] } };
+  let failed = 0;
+  for (const a of msg.accounts) for (const kind of ['movie', 'series']) {
+    const M = kind === 'movie', ask = action => xapi({ ...a, relay: msg.relay, action });
+    try {
+      const list = await ask(M ? 'get_vod_streams' : 'get_series');
+      if (!Array.isArray(list) || !list.length) continue;
+      const cats = await ask(M ? 'get_vod_categories' : 'get_series_categories').catch(() => []);
+      // The same category in two accounts is one.
+      const ids = new Map();
+      for (const c of Array.isArray(cats) ? cats : []) {
+        const name = String(c.category_name || '').trim(); if (!name) continue;
+        let i = out[kind].cats.indexOf(name); if (i < 0) i = out[kind].cats.push(name) - 1;
+        ids.set(String(c.category_id), i);
+      }
+      for (const v of list) {
+        const id = M ? v.stream_id : v.series_id; if (!id) continue;
+        const n = String(v.name || v.title || '').trim();
+        out[kind].items.push({ i: id, s: a.id, n, p: v.stream_icon || v.cover || '', r: +(+v.rating || 0).toFixed(1), y: yearOf(v.year || v.releaseDate || v.release_date) || yearOf(n), c: ids.get(String(v.category_id)) ?? -1, e: v.container_extension || 'mp4', a: +(v.added || v.last_modified) || 0 });
+      }
+      post({ progress: { items: out.movie.items.length + out.series.items.length } });
+    } catch { failed++; }
+  }
+  if (failed && failed === msg.accounts.length * 2) throw new Error('Nepodarilo sa spojiť so serverom poskytovateľa.');
+  if (!failed) await idbSet('vod', out);
+  return out;
+}
+
 async function epg(msg, post) {
   const now = Date.now();
   const from = now - (msg.pastDays || 8) * 86400000, to = now + 4 * 86400000;
@@ -135,8 +174,8 @@ self.onmessage = async e => {
   const { id, type } = e.data;
   const post = (m, transfer) => self.postMessage({ id, ...m }, transfer || []);
   try {
-    const result = type === 'm3u' ? await m3u(e.data, post) : await epg(e.data, post);
-    const transfer = result.transfer; delete result.transfer;
+    const result = type === 'm3u' ? await m3u(e.data, post) : type === 'vod' ? await vod(e.data, post) : type === 'xapi' ? await xapi(e.data) : await epg(e.data, post);
+    const transfer = result && result.transfer; if (transfer) delete result.transfer;
     post({ done: true, result }, transfer);
   } catch (err) {
     post({ error: err.message || String(err) });

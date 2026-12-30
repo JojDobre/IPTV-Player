@@ -85,7 +85,9 @@ public class NativePlayerPlugin extends Plugin {
         boolean released;   // its connection was closed while the app is in the background
         String buf = "auto", builtBuf = "";   // buffer profile from the app's settings: low / auto / big / max
 
-        Slot(int id) { this.id = id; }
+        final TimeShift shift;   // the last minutes of the live channel, for rewinding
+
+        Slot(int id) { this.id = id; shift = new TimeShift(new java.io.File(getContext().getCacheDir(), "live-" + id)); }
     }
 
     @Override
@@ -328,6 +330,12 @@ public class NativePlayerPlugin extends Plugin {
         e.put("seekable", s.player.isCurrentMediaItemSeekable());
         e.put("playing", s.player.isPlaying());
         e.put("want", s.player.getPlayWhenReady());
+        double[] k = s.shift.info();
+        if (k != null) {
+            double pos = s.player.getCurrentPosition() / 1000.0;
+            e.put("avail", k[0]);                       // seconds of live TV that can be played again
+            e.put("behind", k[1] - k[2] - pos);         // how far behind the newest moment the picture is
+        }
         DecoderCounters dc = s.player.getVideoDecoderCounters();
         if (dc != null) {
             dc.ensureUpdated();
@@ -372,6 +380,8 @@ public class NativePlayerPlugin extends Plugin {
         boolean afr = Boolean.TRUE.equals(call.getBoolean("afr", false));
         String buf = call.getString("buf", "auto");
         boolean live = Boolean.TRUE.equals(call.getBoolean("live", false));
+        int keep = live ? call.getInt("keep", 0) : 0;      // minutes of live TV to keep for rewinding
+        double back = call.getDouble("back", 0.0);
         ui(call, () -> {
             Slot s = slot(id);
             s.afr = afr;
@@ -394,11 +404,12 @@ public class NativePlayerPlugin extends Plugin {
                 .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS)
                 .setConstantBitrateSeekingEnabled(true);
             int tsFlags = DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS;
+            s.shift.want(hls ? "" : url, hls ? 0 : keep, back);
             // HLS has its own segment reader: the same leniency (no access-unit delimiters, no IDR at the start)
             // or ExoPlayer buffers half a minute and never shows a frame.
             s.player.setMediaSource(hls
                 ? new HlsMediaSource.Factory(http).setExtractorFactory(new DefaultHlsExtractorFactory(tsFlags, true)).setAllowChunklessPreparation(true).createMediaSource(item(url, "hls", s.buf))
-                : new DefaultMediaSourceFactory(live ? LiveTsDataSource.factory(http) : http, ex).createMediaSource(item(url, kind, s.buf)));
+                : new DefaultMediaSourceFactory(!live ? http : keep > 0 ? s.shift.factory(http) : LiveTsDataSource.factory(http), ex).createMediaSource(item(url, kind, s.buf)));
             s.state = "loading";
             s.player.prepare();
             if (startAt > 0) s.player.seekTo((long) (startAt * 1000));
@@ -428,6 +439,7 @@ public class NativePlayerPlugin extends Plugin {
             if (s == null) return;
             s.player.stop();
             s.player.clearMediaItems();
+            s.shift.end();
             s.state = "idle";
             s.live = s.released = s.wasPlaying = false;
             boolean other = false;
@@ -536,6 +548,7 @@ public class NativePlayerPlugin extends Plugin {
             // Let go of the provider: many subscriptions allow one connection, and another device may want it.
             emitTime(s);
             s.player.stop();
+            s.shift.release();
             s.released = true;
         }
     }
@@ -559,7 +572,7 @@ public class NativePlayerPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        for (Slot s : slots.values()) s.player.release();
+        for (Slot s : slots.values()) { s.player.release(); s.shift.end(); }
         slots.clear();
     }
 }

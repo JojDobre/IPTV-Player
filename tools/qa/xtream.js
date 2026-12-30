@@ -12,7 +12,7 @@ async function fresh(b) {
   return { c, p, errs };
 }
 async function login(p, server, user = 'user', pass = 'pass') {
-  await click(p, '.nav-item[data-screen=settings]'); await sleep(200);
+  await click(p, '.nav-item[data-screen=settings]'); await click(p, '[data-act=set-page][data-id=playlist]'); await sleep(150); await sleep(200);
   await click(p, '[data-act=playlist]'); await sleep(200);
   await click(p, '[data-act=pltype][data-v=xt]'); await sleep(100);
   await p.fill('#xtServer', server); await p.fill('#xtUser', user); await p.fill('#xtPass', pass);

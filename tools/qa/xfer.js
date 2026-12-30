@@ -30,7 +30,7 @@ const cats = p => ev(p, () => vysielac.S.sections.filter(s => s.custom).map(s =>
   await B.reload(); await B.waitForFunction(() => vysielac.channels.length > 100, null, { timeout: 30000 }); await sleep(800);
   const bNames = await names(B), bCats = await cats(B), bFav = await ev(B, () => vysielac.S.sections.find(s => s.id === 'fav').chs.length);
   ok(bNames.length > 100 && bCats.length === 1, 'PC arrangement prepared', `${bNames.slice(0, 3).join(', ')} … ${bCats}`);
-  await click(B, '.nav-item[data-screen=settings]'); await sleep(300);
+  await click(B, '.nav-item[data-screen=settings]'); await click(B, '[data-act=set-page][data-id=playlist]'); await sleep(150); await sleep(300);
   ok(await click(B, '[data-act=xfer]'), 'Transfer button in settings'); await sleep(300);
   ok(!(await B.$('[data-act=xfer-scan]')), 'no scan option on PC');
   const shareResp = B.waitForResponse(r => r.url().includes('/api/share-start'));
@@ -45,7 +45,7 @@ const cats = p => ev(p, () => vysielac.S.sections.filter(s => s.custom).map(s =>
   const A = await actx.newPage(); const aerr = await setup(A, 'http://localhost:8099/');
   for (let i = 0; i < 8 && await A.$('#dialog .tour'); i++) { await A.keyboard.press('Escape'); await sleep(150); }
   ok(await ev(A, () => vysielac.channels.length) === 0, 'phone starts empty');
-  await click(A, '.nav-item[data-screen=settings]'); await sleep(300); await click(A, '[data-act=xfer]'); await sleep(300);
+  await click(A, '.nav-item[data-screen=settings]'); await click(A, '[data-act=set-page][data-id=playlist]'); await sleep(150); await sleep(300); await click(A, '[data-act=xfer]'); await sleep(300);
   ok(!!(await A.$('[data-act=xfer-scan]')), 'phone offers Scan QR');
   await A.screenshot({ path: 'x-dialog.png' });
   // the first address in the code is unreachable (like a virtual adapter on a Windows PC); the real one is an alternative
@@ -65,7 +65,7 @@ const cats = p => ev(p, () => vysielac.S.sections.filter(s => s.custom).map(s =>
   const C = await (await b.newContext({ viewport: { width: 1280, height: 800 }, locale: 'sk-SK' })).newPage();
   await setup(C);
   for (let i = 0; i < 8 && await C.$('#dialog .tour'); i++) { await C.keyboard.press('Escape'); await sleep(150); }
-  await click(C, '.nav-item[data-screen=settings]'); await sleep(300); await click(C, '[data-act=xfer]'); await sleep(300);
+  await click(C, '.nav-item[data-screen=settings]'); await click(C, '[data-act=set-page][data-id=playlist]'); await sleep(150); await sleep(300); await click(C, '[data-act=xfer]'); await sleep(300);
   const pairResp = C.waitForResponse(r => r.url().includes('/api/pair-start'));
   await click(C, '[data-act=xfer-recv]');
   const pinfo = await (await pairResp).json(); await sleep(500);

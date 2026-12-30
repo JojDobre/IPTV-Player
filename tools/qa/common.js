@@ -12,7 +12,7 @@ const click = (p, s) => p.evaluate(s => { const e = document.querySelector(s); i
 async function addPlaylist(p, url = 'http://127.0.0.1:9001/playlist.m3u') {
   // skip the tour
   for (let i = 0; i < 10 && await p.$('#dialog .tour'); i++) { await p.keyboard.press('Escape'); await sleep(200); }
-  await click(p, '.nav-item[data-screen=settings]'); await sleep(300);
+  await click(p, '.nav-item[data-screen=settings]'); await click(p, '[data-act=set-page][data-id=playlist]'); await sleep(150); await sleep(300);
   await click(p, '[data-act=playlist]'); await sleep(300);
   await p.fill('#plName', 'Test'); await p.fill('#plUrl', url);
   await click(p, '[data-act=save-playlist]');

@@ -90,7 +90,7 @@ final class TsSplice {
     }
 
     /** a - b for 33-bit timestamps that wrap around. */
-    private static long diff(long a, long b) {
+    static long diff(long a, long b) {
         long d = (a - b) % WRAP;
         if (d > WRAP / 2) d -= WRAP;
         if (d < -WRAP / 2) d += WRAP;
@@ -109,7 +109,7 @@ final class TsSplice {
     }
 
     /** Decoding time of the picture or sound that starts in this packet, or -1. */
-    private static long startOf(byte[] b, int p) {
+    static long startOf(byte[] b, int p) {
         int o = pes(b, p);
         return o < 0 ? -1 : (b[o + 7] & 0x40) != 0 && o + 19 <= p + N ? stamp(b, o + 14) : stamp(b, o + 9);
     }

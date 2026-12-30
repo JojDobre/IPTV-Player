@@ -31,11 +31,23 @@ const abs = p => (base && p.startsWith('/') ? base + p : new URL(p, location.hre
 const extra = o => (o && o.ua ? `&ua=${enc(o.ua)}` : '') + (o && o.ref ? `&ref=${enc(o.ref)}` : '');
 export const fetchUrl = (url, o) => (relay ? abs(`/api/fetch?url=${enc(url)}${extra(o)}`) : url);
 // live: a live MPEG-TS channel; the relay then reconnects to the provider without the player noticing.
-export const streamUrl = (url, o, live) => (relay ? abs(`/api/stream?url=${enc(url)}${extra(o)}${live ? '&live=1' : ''}`) : url);
-export const remuxUrl = (url, o, video, live) => abs(`/api/remux?url=${enc(url)}${extra(o)}${video ? '&v=1' : ''}${live ? '&live=1' : ''}`);
+// k: { sid, keep, back } – which player asks, how many minutes of live TV to keep and how many seconds back to start.
+const kept = (k, live) => (k ? `&sid=${k.sid}${live && k.keep ? `&keep=${k.keep}${k.back ? `&back=${k.back.toFixed(1)}` : ''}` : ''}` : '');
+export const streamUrl = (url, o, live, k) => (relay ? abs(`/api/stream?url=${enc(url)}${extra(o)}${live ? '&live=1' : ''}${kept(k, live)}`) : url);
+export const remuxUrl = (url, o, video, live, k, vod, ss) => abs(`/api/remux?url=${enc(url)}${extra(o)}${video ? '&v=1' : ''}${live ? '&live=1' : ''}${kept(k, live)}${vod ? '&vod=1' : ''}${ss ? `&ss=${ss.toFixed(1)}` : ''}`);
+/** What the relay keeps of this player's live channel; end: it is not needed any more. */
+export async function shiftInfo(sid, end) {
+  if (!relay || Native) return null;
+  try { const r = await fetch(abs(`/api/shift?sid=${sid}${end ? '&end=1' : ''}`), { cache: 'no-store', keepalive: !!end }); return r.ok ? await r.json() : null; } catch { return null; }
+}
 export async function streamInfo(url, o) {
   if (!relay || !ffmpeg) return [];
   try { const r = await fetch(abs(`/api/info?url=${enc(url)}${extra(o)}`)); return r.ok ? (await r.json()).streams || [] : []; } catch { return []; }
+}
+/** Codecs and length of a film: { streams, duration }. */
+export async function fileInfo(url, o) {
+  if (!relay || !ffmpeg) return { streams: [], duration: 0 };
+  try { const r = await fetch(abs(`/api/info?url=${enc(url)}${extra(o)}`)); return r.ok ? await r.json() : { streams: [], duration: 0 }; } catch { return { streams: [], duration: 0 }; }
 }
 export const imgUrl = url => (relay && /^https?:/i.test(url) ? abs(`/api/img?url=${enc(url)}`) : url);
 

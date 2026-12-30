@@ -32,7 +32,7 @@ const T = {
     await pin(p, '1234'); await pin(p, '1234');
     say(!(await st(p)).modal, 'PIN set');
     // a whole category, chosen while unlocked
-    await click(p, '.nav-item[data-screen=settings]'); await sleep(200); await act(p, 'lock-cats');
+    await click(p, '.nav-item[data-screen=settings]'); await click(p, '[data-act=set-page][data-id=lock]'); await sleep(150); await sleep(200); await act(p, 'lock-cats');
     const cat = await ev(p, () => { const s = vysielac.S.sections.find(s => s.type === 'cat' && s.chs.length > 3 && !s.chs.includes(vysielac.channels[0].id)); document.querySelector(`[data-act="lock-cat"][data-id="${s.id}"]`).click(); return { id: s.id, ch: s.chs[1], n: s.chs.length }; });
     await act(p, 'close-modal'); await p.reload(); await sleep(1500);
     for (const [what, id] of [['channel', await ev(p, () => vysielac.channels[0].id)], ['category', cat.ch]]) {
@@ -43,19 +43,19 @@ const T = {
       await keys(p, 'Escape');
     }
     // the ways around it
-    await click(p, '.nav-item[data-screen=settings]'); await sleep(200); await act(p, 'org-open'); await act(p, 'org-sel', `[data-id="${cat.id}"]`);
+    await click(p, '.nav-item[data-screen=settings]'); await click(p, '[data-act=set-page][data-id=home]'); await sleep(150); await sleep(200); await act(p, 'org-open'); await act(p, 'org-sel', `[data-id="${cat.id}"]`);
     await act(p, 'o-rm'); say((await st(p)).modal && await ev(p, c => vysielac.S.sections.find(s => s.id === c.id).chs.length === c.n, cat), 'removing a channel from a locked category asks for the PIN'); await keys(p, 'Escape');
-    await click(p, '.nav-item[data-screen=settings]'); await sleep(200); await act(p, 'reset'); say((await st(p)).modal, 'reset asks for the PIN'); await keys(p, 'Escape');
+    await click(p, '.nav-item[data-screen=settings]'); await click(p, '.nav-item[data-screen=settings]'); await click(p, '[data-act=set-page][data-id=help]'); await sleep(150); await sleep(200); await act(p, 'reset'); say((await st(p)).modal, 'reset asks for the PIN'); await keys(p, 'Escape');
     await click(p, '.nav-item[data-screen=channels]'); await sleep(200);
     await keys(p, ...String(await ev(p, id => vysielac.channels.find(c => c.id === id).n, cat.ch))); await sleep(1700);
     say((await st(p)).modal && !(await st(p)).open, 'locked channel by its number asks too');
     await pin(p, '1234'); await sleep(500); say((await st(p)).open, 'right PIN plays it'); await keys(p, 'Escape', 'Escape');
-    await click(p, '.nav-item[data-screen=settings]'); await sleep(200); await act(p, 'pin-remove'); await pin(p, '1234'); say(!(await ev(p, () => JSON.parse(localStorage.getItem('vysielac2:pin') || '""'))), 'lock removed with the PIN');
+    await click(p, '.nav-item[data-screen=settings]'); await click(p, '[data-act=set-page][data-id=lock]'); await sleep(150); await sleep(200); await act(p, 'pin-remove'); await pin(p, '1234'); say(!(await ev(p, () => JSON.parse(localStorage.getItem('vysielac2:pin') || '""'))), 'lock removed with the PIN');
     return [c, errs];
   },
   async 'own categories and order'(b, say) {
     const { c, p, errs } = await app(b);
-    await click(p, '.nav-item[data-screen=settings]'); await sleep(200); await act(p, 'org-open'); await act(p, 'new-cat');
+    await click(p, '.nav-item[data-screen=settings]'); await click(p, '[data-act=set-page][data-id=home]'); await sleep(150); await sleep(200); await act(p, 'org-open'); await act(p, 'new-cat');
     await p.fill('#cmName', 'Večer <b>"x"</b>'); await act(p, 'cm-pin'); await act(p, 'cm-save');
     if (!await p.$('[data-act=pick]')) await act(p, 'o-add');
     await ev(p, () => [...document.querySelectorAll('[data-act=pick]')].slice(0, 5).forEach(e => e.click())); await act(p, 'pick-done');
@@ -72,7 +72,7 @@ const T = {
     say((await get()).chs.length === 4, 'own category survives a restart');
     say(!await p.$('#sections b b, .quick b'), 'HTML in the name is not interpreted');
     // reset: one press does nothing, two do
-    await click(p, '.nav-item[data-screen=settings]'); await sleep(200); await act(p, 'reset'); say(!!(await get()), 'reset: one press only warns'); await act(p, 'reset'); say(!(await get()), 'reset: the second press resets');
+    await click(p, '.nav-item[data-screen=settings]'); await click(p, '.nav-item[data-screen=settings]'); await click(p, '[data-act=set-page][data-id=help]'); await sleep(150); await sleep(200); await act(p, 'reset'); say(!!(await get()), 'reset: one press only warns'); await act(p, 'reset'); say(!(await get()), 'reset: the second press resets');
     return [c, errs];
   },
   async 'sleep timer, keys, small window'(b, say) {
@@ -140,7 +140,7 @@ const T = {
     };
     const srv = http.createServer((q, r) => { const f = files[q.url]; r.writeHead(f ? 200 : 404); r.end(f || ''); }).listen(9077);
     const { c, p, errs } = await app(b, '', '');
-    await click(p, '.nav-item[data-screen=settings]'); await sleep(200);
+    await click(p, '.nav-item[data-screen=settings]'); await click(p, '[data-act=set-page][data-id=playlist]'); await sleep(150); await sleep(200);
     const imp = u => ev(p, async u => { const ok = await vysielac.importPlaylist({ name: u, m3u: 'http://127.0.0.1:9077' + u, epg: u === '/a.m3u' ? 'http://127.0.0.1:9077/a.xml' : '', ua: '' }); return { ok, st: document.querySelector('#libStatusTxt')?.textContent, n: vysielac.channels.length }; }, u);
     for (const u of ['/empty.m3u', '/html.m3u', '/none.m3u']) { const r = await imp(u); say(!r.ok, `${u} is refused with a message`, r.st); }
     const r = await imp('/a.m3u'), ch = await ev(p, () => vysielac.channels.map(c => [c.name, c.ua, c.ref, c.url.slice(-6)]));
